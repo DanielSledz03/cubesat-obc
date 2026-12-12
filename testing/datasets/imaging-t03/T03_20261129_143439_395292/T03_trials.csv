@@ -1,0 +1,6 @@
+trial_number,started_at,ended_at,result,camera_initial_off,operator_armed,power_on_requested,power_on_confirmed,photo_command_accepted,photo_saved_microSD,microSD_filename,photo_id,jpeg_size_bytes,uart_crc_result,can_result,can_retransmissions,can_errors,pc_filename,camera_power_after,unverified_stages,notes
+1,2026-11-29T14:35:28.686+01:00,2026-11-29T14:37:58.717+01:00,INCOMPLETE,True,True,True,True,True,False,,,,FAILED_OR_UNVERIFIED,UNVERIFIED,0,0,,OFF_GPIO_CONFIRMED,microSD_save;can_to_pc,
+2,2026-11-29T14:45:34.086+01:00,2026-11-29T14:45:36.626+01:00,INCOMPLETE,True,False,False,False,False,False,,,,UNVERIFIED,UNVERIFIED,0,0,,OFF_GPIO_CONFIRMED,operator_permission;power_request;power_on;photo_command_acceptance;microSD_save;can_to_pc,
+3,2026-11-29T14:47:27.834+01:00,2026-11-29T14:48:01.681+01:00,INCOMPLETE,True,True,True,True,True,True,P000154.JPG,154,17161,VERIFIED_BY_STM32,UNVERIFIED,0,0,,OFF_GPIO_CONFIRMED,can_to_pc,
+4,2026-11-29T14:49:07.962+01:00,2026-11-29T14:49:38.985+01:00,INCOMPLETE,True,True,True,True,True,True,P000155.JPG,155,17131,VERIFIED_BY_STM32,UNVERIFIED,0,0,,OFF_GPIO_CONFIRMED,can_to_pc,
+5,2026-11-29T14:49:40.726+01:00,2026-11-29T14:50:04.895+01:00,COMPLETE,True,True,True,True,True,True,P000156.JPG,156,17170,VERIFIED_BY_STM32,JPEG_SAVED_PC,0,0,photo_155_20261129_144946_930364.jpg,OFF_GPIO_CONFIRMED,,

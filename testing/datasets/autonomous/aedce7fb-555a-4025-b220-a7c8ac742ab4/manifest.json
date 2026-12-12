@@ -1,0 +1,21 @@
+{
+  "run_id": "aedce7fb-555a-4025-b220-a7c8ac742ab4",
+  "token": 1861620154,
+  "host_start": "2026-12-02T19:56:39.543+00:00",
+  "profile": {
+    "duration_ms": 300000,
+    "orbit_ms": 90000,
+    "window_ms": 20000,
+    "period_ms": 1000,
+    "image_every_cycles": 1,
+    "max_retries": 8,
+    "drain_cycles": 2
+  },
+  "recorder_version": "autonomous-audit-1.0",
+  "start_requested": true,
+  "start_ack": true,
+  "last_boot_id": 131,
+  "last_uptime_ms": 397583,
+  "gateway_firmware": "Mission-2.1-autonomous-audit",
+  "start_ack_timestamp": "2026-12-02T19:56:39.677+00:00"
+}

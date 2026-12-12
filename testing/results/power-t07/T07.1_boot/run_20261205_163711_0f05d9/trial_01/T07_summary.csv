@@ -1,0 +1,2 @@
+scenario,scenario_name,trial,samples,missing_samples,coverage_pct,read_errors,saturation_samples,integration_gaps,math_overflow_samples,measured_duration_s,current_min_mA,current_mean_mA,current_max_mA,current_stddev_mA,power_min_mW,power_mean_mW,power_max_mW,power_stddev_mW,energy_J,energy_mWh,valid_no_saturation,status,error,photos_received
+T07.1,Rozruch OBC,1,5439,0,100.0,0,0,0,0,43.755000000001196,108.6,181.03536495679316,259.65,35.825794111021295,338.967,547.3507438867456,762.572,99.98601157602421,23.949246687732018,6.652568524370005,True,ok,,0

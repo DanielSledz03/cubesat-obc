@@ -1,0 +1,2 @@
+scenario,scenario_name,trial,samples,missing_samples,coverage_pct,read_errors,saturation_samples,math_overflow_samples,measured_duration_s,current_min_mA,current_mean_mA,current_max_mA,current_stddev_mA,power_min_mW,power_mean_mW,power_max_mW,power_stddev_mW,energy_J,energy_mWh,valid_no_saturation
+T07.3,Aktywność podsystemów,1,623,0,100.0,0,0,0,5.007000000000003,149.75,158.95910914927754,163.975,2.62719520233159,475.269,502.6547399678971,519.008,8.179892574105983,2.5168584732894987,0.6991273536915275,True

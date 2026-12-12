@@ -1,0 +1,41 @@
+WERSJA 1.1: poprawiono pinowanie FatFs do oficjalnego R0.15; usuwa blad "Wersja FatFs nie pasuje do ffconf.h".
+
+SILESIA SAT OBC — TEST MICROSD (SDMMC + FatFs)
+============================================
+
+1. Rozpakuj ZIP na MacBooku. W Terminalu przejdź do rozpakowanego katalogu.
+
+2. Podgląd integracji z Twoim projektem (nic nie zmienia):
+   python3 integracja/install_sd_bench.py --project ~/Desktop/cubesat_soft
+
+3. Jeżeli nie ma błędów, zainstaluj (automatyczny backup, pobranie FatFs):
+   python3 integracja/install_sd_bench.py --project ~/Desktop/cubesat_soft --apply
+
+4. W STM32CubeIDE: Refresh/F5 -> Project/Clean -> Build (Debug).
+   Nie regeneruj .ioc. Wgraj nowy .elf przez ST-LINK.
+
+5. W Arduino IDE wgraj ESP32/SilesiaSat_CAN_SD_Benchmark.ino.
+   Domyślny CAN: 500 kbit/s. Musi zgadzać się z konfiguracją STM32.
+
+6. W Terminalu przejdź do katalogu Python z tego pakietu, a potem:
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install -r requirements.txt
+   python sd_bench.py --port /dev/cu.usbserial-0001 --quick
+
+7. Jeżeli test próbny działa, uruchom pełny test 15 minut:
+   python sd_bench.py --port /dev/cu.usbserial-0001
+
+8. Wyniki: Python/wyniki_SDMMC/<data>/samples.csv, podsumowanie.json,
+   wykres_SDMMC_15min.png i .svg.
+
+WAŻNE:
+- Karta musi mieć FAT32 (nie exFAT) i >=80 MiB wolnego miejsca.
+- Test zapisuje/usuwa pliki TYLKO w 0:/SDBENCH.
+- Program nie formatuje karty.
+- Jeśli wcześniejszy kod po starcie wyłącza SD_PWR_EN lub robi HAL_SD_DeInit,
+  usuń te fragmenty zgodnie z README_PL.md.
+- Nie modyfikujemy zegarów, SysTick, pinów i działania dotychczasowego CAN.
+- Kod nie był przetestowany na fizycznej płytce: najpierw Build i --quick.
+
+Pełne instrukcje: README_PL.md

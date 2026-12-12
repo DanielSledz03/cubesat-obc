@@ -1,0 +1,8 @@
+proba,czas_pc,czas_pc_unix_ms,czas_od_znacznika_operatora_ms,czas_stm_ms,czas_gateway_ms,zrodlo,typ,zdarzenie,wynik,szczegoly,payload_json
+0,2026-11-29T13:54:08.385+01:00,1795956848385,,,,operator,operator,TEST_START,Rozpoczęto badanie,,"{""simulated"":false}"
+1,2026-11-29T13:54:30.307+01:00,1795956870307,0,,,operator,operator,POWER_ON_MARKER,Ręczny znacznik załączenia zasilania,,{}
+1,2026-11-29T13:54:34.422+01:00,1795956874422,4116,,,stm32,ntc,NTC_MCU_VALUE,OK,,"{""type"":""ntc"",""sensor"":""mcu"",""value"":22.35,""adc"":2169,""seq"":212}"
+1,2026-11-29T13:54:34.433+01:00,1795956874433,4127,,,stm32,ntc,NTC_SD_VALUE,OK,,"{""type"":""ntc"",""sensor"":""sd"",""value"":22.176,""adc"":2177,""seq"":212}"
+2,2026-11-29T13:54:46.056+01:00,1795956886056,0,,,operator,operator,POWER_ON_MARKER,Ręczny znacznik załączenia zasilania,,{}
+2,2026-11-29T13:54:49.422+01:00,1795956889422,3366,,,stm32,ntc,NTC_MCU_VALUE,OK,,"{""type"":""ntc"",""sensor"":""mcu"",""value"":22.35,""adc"":2169,""seq"":215}"
+2,2026-11-29T13:54:49.433+01:00,1795956889433,3377,,,stm32,ntc,NTC_SD_VALUE,OK,,"{""type"":""ntc"",""sensor"":""sd"",""value"":22.176,""adc"":2177,""seq"":215}"

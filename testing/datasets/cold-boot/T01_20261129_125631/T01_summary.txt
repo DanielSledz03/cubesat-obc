@@ -1,0 +1,11 @@
+Badanie T01 – zimny start OBC i inicjalizacja urządzeń peryferyjnych
+Rozpoczęcie: 2026-11-29T12:56:31.520+01:00
+Liczba prób: 5/5
+PASS: 0; FAIL: 4; NIEKOMPLETNA: 1
+Wymaganie W01: NIESPEŁNIONE / BRAK PEŁNYCH DANYCH
+
+Próba 1: FAIL; reset=BOR+PIN; heartbeat=3539 ms; gotowość=None ms; uwagi=Błąd inicjalizacji: EEPROM; STM32 zgłosił niepełną gotowość
+Próba 2: FAIL; reset=BOR+PIN; heartbeat=3508 ms; gotowość=None ms; uwagi=Błąd inicjalizacji: EEPROM; STM32 zgłosił niepełną gotowość
+Próba 3: NIEKOMPLETNA; reset=BRAK DANYCH; heartbeat=None ms; gotowość=None ms; uwagi=Rozpoczęto kolejną próbę przed zakończeniem poprzedniej
+Próba 4: FAIL; reset=BOR+PIN; heartbeat=3497 ms; gotowość=None ms; uwagi=Błąd inicjalizacji: EEPROM; STM32 zgłosił niepełną gotowość
+Próba 5: FAIL; reset=BOR+PIN; heartbeat=3498 ms; gotowość=None ms; uwagi=Błąd inicjalizacji: EEPROM; STM32 zgłosił niepełną gotowość

@@ -1,0 +1,76 @@
+{
+  "title": "T02 – akwizycja danych pomiarowych i zapis telemetrii na microSD",
+  "obc": {
+    "mcu": "STM32L452RCT6",
+    "board": "SilesiaSat1 OBC REV A",
+    "firmware": "bez zmian względem T01",
+    "mode_during_measurement": "BENCH",
+    "filesystem": "FatFs R0.15",
+    "onboard_log_file": "S1LOG.CSV"
+  },
+  "gateway": {
+    "mcu": "ESP32-WROOM-32 AZ-Delivery",
+    "firmware": "bez zmian względem T01",
+    "usb_baud": 115200
+  },
+  "camera": {
+    "state_during_test": "OFF",
+    "armed_during_test": false
+  },
+  "can": {
+    "type": "Classical CAN 2.0A",
+    "bitrate_bit_s": 500000,
+    "identifier_bits": 11
+  },
+  "stages": [
+    {
+      "number": 1,
+      "code": "REST",
+      "name": "Spoczynek",
+      "target_duration_s": 60
+    },
+    {
+      "number": 2,
+      "code": "ORIENTATION",
+      "name": "Zmiana orientacji",
+      "target_duration_s": 60
+    },
+    {
+      "number": 3,
+      "code": "TEMPERATURE",
+      "name": "Zmiana temperatury",
+      "target_duration_s": 60
+    }
+  ],
+  "measurements": {
+    "ntc": [
+      "mcu",
+      "sd"
+    ],
+    "ntc_fields": [
+      "adc",
+      "temperature_c"
+    ],
+    "imu": "ASM330LHH",
+    "accelerometer_unit": "g",
+    "gyroscope_unit": "dps",
+    "sequence_modulo": 256
+  },
+  "ground_station": {
+    "software": "SilesiaSat1 Ground Station v3 + T02-1.0",
+    "serial_port": "/dev/cu.usbserial-0001"
+  },
+  "test": "T02",
+  "requirement": "W02",
+  "started_at": "2026-11-29T13:55:36.820+01:00",
+  "clock": {
+    "session_time": "time.monotonic_ns",
+    "wall_time": "local ISO 8601"
+  },
+  "data_policy": {
+    "interpolation": false,
+    "smoothing": false,
+    "missing_samples": "preserved_as_missing",
+    "separate_sensor_messages": true
+  }
+}

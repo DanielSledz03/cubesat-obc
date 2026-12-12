@@ -1,0 +1,22 @@
+﻿planned_phase,faza,zadane,srednia_po_2_probkach_fps,maks_fps,probek
+1,Spoczynek / bazowy HB,0,0.0,0,60
+2,500 fps,500,500.0,500,60
+3,2000 fps,2000,2000.02,2001,90
+4,5000 fps,5000,5000.04,5001,120
+5,8000 fps,8000,8000.07,8001,120
+6,MAX - dlugotrwale,MAX,8392.58,8495,120
+7,Regeneracja 1,0,0.0,5438,60
+8,Impuls MAX 1/6,MAX,8302.78,8394,11
+9,Przerwa 1/6,0,0.0,90,10
+10,Impuls MAX 2/6,MAX,8300.38,8399,10
+11,Przerwa 2/6,0,0.0,3557,10
+12,Impuls MAX 3/6,MAX,8294.38,8388,10
+13,Przerwa 3/6,0,0.0,7130,11
+14,Impuls MAX 4/6,MAX,8302.62,8394,10
+15,Przerwa 4/6,0,0.0,1854,10
+16,Impuls MAX 5/6,MAX,8297.62,8396,10
+17,Przerwa 5/6,0,0.0,5364,10
+18,Impuls MAX 6/6,MAX,8302.78,8392,11
+19,Przerwa 6/6,0,0.0,110,10
+20,3000 fps po impulsach,3000,3000.01,3001,90
+21,Regeneracja koncowa,0,0.0,1272,60

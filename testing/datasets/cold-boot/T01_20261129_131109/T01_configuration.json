@@ -1,0 +1,48 @@
+{
+  "title": "T01 – zimny start OBC i inicjalizacja urządzeń peryferyjnych",
+  "obc": {
+    "mcu": "STM32L452RCT6",
+    "board": "SilesiaSat1 OBC REV A",
+    "firmware": "SilesiaSat1 OBC Mission v1 + T01-1.0",
+    "filesystem": "FatFs R0.15"
+  },
+  "gateway": {
+    "mcu": "ESP32-WROOM-32 AZ-Delivery",
+    "firmware": "SilesiaSat1-Mission-v1+T01 / T01-1.0",
+    "usb_baud": 115200
+  },
+  "camera": {
+    "state_during_test": "OFF",
+    "firmware_project_available": false
+  },
+  "can": {
+    "type": "Classical CAN 2.0A",
+    "bitrate_bit_s": 500000,
+    "identifier_bits": 11,
+    "t01_diagnostic_id": "0x132"
+  },
+  "peripherals_required": [
+    "CAN",
+    "I2C",
+    "ADC",
+    "ASM330LHH",
+    "M24256E",
+    "microSD/FatFs"
+  ],
+  "attempts_required": 5,
+  "timeouts": {
+    "can_s": 15,
+    "heartbeat_s": 30,
+    "ready_s": 45,
+    "trial_s": 60
+  },
+  "timing_note": "Znacznik operatora, HAL_GetTick STM32 i czas odbioru PC są rejestrowane osobno.",
+  "ground_station": {
+    "software": "SilesiaSat1 Ground Station v3 + T01-1.0",
+    "serial_port": "/dev/cu.usbserial-0001"
+  },
+  "test": "T01",
+  "requirement": "W01",
+  "started_at": "2026-11-29T13:11:09.939+01:00",
+  "simulated": false
+}

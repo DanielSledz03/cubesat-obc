@@ -1,0 +1,23 @@
+{
+  "scenario": "T07.3",
+  "scenario_name": "Aktywność podsystemów",
+  "trial": 1,
+  "samples": 623,
+  "missing_samples": 0,
+  "coverage_pct": 100.0,
+  "read_errors": 0,
+  "saturation_samples": 0,
+  "math_overflow_samples": 0,
+  "measured_duration_s": 5.007000000000003,
+  "current_min_mA": 149.75,
+  "current_mean_mA": 158.95910914927754,
+  "current_max_mA": 163.975,
+  "current_stddev_mA": 2.62719520233159,
+  "power_min_mW": 475.269,
+  "power_mean_mW": 502.6547399678971,
+  "power_max_mW": 519.008,
+  "power_stddev_mW": 8.179892574105983,
+  "energy_J": 2.5168584732894987,
+  "energy_mWh": 0.6991273536915275,
+  "valid_no_saturation": true
+}

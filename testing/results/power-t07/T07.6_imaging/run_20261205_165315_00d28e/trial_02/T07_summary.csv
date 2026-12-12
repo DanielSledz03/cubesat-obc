@@ -1,0 +1,2 @@
+scenario,scenario_name,trial,samples,missing_samples,coverage_pct,read_errors,saturation_samples,integration_gaps,math_overflow_samples,measured_duration_s,current_min_mA,current_mean_mA,current_max_mA,current_stddev_mA,power_min_mW,power_mean_mW,power_max_mW,power_stddev_mW,energy_J,energy_mWh,valid_no_saturation,status,error,photos_received
+T07.6,Obrazowanie,2,5581,0,100.0,0,0,0,0,45.23899199999699,33.725,60.72276473750242,221.125,49.12435069201638,110.322,191.8333178641818,652.042,146.1355501079236,8.67651295689349,2.4101424880259694,True,ok,,1

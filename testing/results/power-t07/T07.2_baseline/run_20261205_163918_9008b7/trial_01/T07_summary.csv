@@ -1,0 +1,2 @@
+scenario,scenario_name,trial,samples,missing_samples,coverage_pct,read_errors,saturation_samples,integration_gaps,math_overflow_samples,measured_duration_s,current_min_mA,current_mean_mA,current_max_mA,current_stddev_mA,power_min_mW,power_mean_mW,power_max_mW,power_stddev_mW,energy_J,energy_mWh,valid_no_saturation,status,error,photos_received
+T07.2,Pobór bazowy,1,7464,0,100.0,0,0,0,0,60.01800000000643,127.8,136.2629521704187,148.725,2.6318618251621593,397.617,423.0934859324761,460.489,7.839765526736531,25.392965129273048,7.053601424798068,True,ok,,0

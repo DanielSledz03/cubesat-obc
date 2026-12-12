@@ -1,0 +1,235 @@
+{
+  "samples": 903,
+  "observed_duration_s": 902.0,
+  "last_total_frames": 2238817,
+  "observed_frames_delta": 2238817,
+  "payload_MB_observed": 17.911,
+  "missing_delta": 0,
+  "bad_delta": 0,
+  "out_of_order_delta": 0,
+  "seq_reset_suspicions_delta": 0,
+  "rxmiss_delta": 0,
+  "rx_overrun_delta": 0,
+  "bus_error_delta": 0,
+  "max_hb_age_ms": 430,
+  "max_observed_hb_gap_ms": 1001,
+  "phase_results": [
+    {
+      "phase_id": 1,
+      "phase_name": "Spoczynek / bazowy HB",
+      "target_fps": 0,
+      "samples": 60,
+      "mean_fps": 0.0,
+      "max_fps": 0.0,
+      "max_hb_age_ms": 423,
+      "max_observed_hb_gap_ms": 1000
+    },
+    {
+      "phase_id": 2,
+      "phase_name": "500 fps",
+      "target_fps": 500,
+      "samples": 60,
+      "mean_fps": 500.0,
+      "max_fps": 500.0,
+      "max_hb_age_ms": 423,
+      "max_observed_hb_gap_ms": 1000
+    },
+    {
+      "phase_id": 3,
+      "phase_name": "2000 fps",
+      "target_fps": 2000,
+      "samples": 90,
+      "mean_fps": 2000.0,
+      "max_fps": 2001.0,
+      "max_hb_age_ms": 424,
+      "max_observed_hb_gap_ms": 1000
+    },
+    {
+      "phase_id": 4,
+      "phase_name": "5000 fps",
+      "target_fps": 5000,
+      "samples": 120,
+      "mean_fps": 4177.6,
+      "max_fps": 4216.0,
+      "max_hb_age_ms": 425,
+      "max_observed_hb_gap_ms": 1001
+    },
+    {
+      "phase_id": 5,
+      "phase_name": "8000 fps",
+      "target_fps": 8000,
+      "samples": 120,
+      "mean_fps": 4177.4,
+      "max_fps": 4218.0,
+      "max_hb_age_ms": 426,
+      "max_observed_hb_gap_ms": 1001
+    },
+    {
+      "phase_id": 6,
+      "phase_name": "MAX - dlugotrwale",
+      "target_fps": "MAX",
+      "samples": 121,
+      "mean_fps": 4177.5,
+      "max_fps": 4216.0,
+      "max_hb_age_ms": 427,
+      "max_observed_hb_gap_ms": 1001
+    },
+    {
+      "phase_id": 7,
+      "phase_name": "Regeneracja 1",
+      "target_fps": 0,
+      "samples": 60,
+      "mean_fps": 0.0,
+      "max_fps": 0.0,
+      "max_hb_age_ms": 427,
+      "max_observed_hb_gap_ms": 1000
+    },
+    {
+      "phase_id": 8,
+      "phase_name": "Impuls MAX 1/6",
+      "target_fps": "MAX",
+      "samples": 10,
+      "mean_fps": 4141.9,
+      "max_fps": 4152.0,
+      "max_hb_age_ms": 427,
+      "max_observed_hb_gap_ms": 1000
+    },
+    {
+      "phase_id": 9,
+      "phase_name": "Przerwa 1/6",
+      "target_fps": 0,
+      "samples": 10,
+      "mean_fps": 0.0,
+      "max_fps": 0.0,
+      "max_hb_age_ms": 428,
+      "max_observed_hb_gap_ms": 1000
+    },
+    {
+      "phase_id": 10,
+      "phase_name": "Impuls MAX 2/6",
+      "target_fps": "MAX",
+      "samples": 10,
+      "mean_fps": 4141.1,
+      "max_fps": 4150.0,
+      "max_hb_age_ms": 427,
+      "max_observed_hb_gap_ms": 1001
+    },
+    {
+      "phase_id": 11,
+      "phase_name": "Przerwa 2/6",
+      "target_fps": 0,
+      "samples": 10,
+      "mean_fps": 0.0,
+      "max_fps": 0.0,
+      "max_hb_age_ms": 428,
+      "max_observed_hb_gap_ms": 1000
+    },
+    {
+      "phase_id": 12,
+      "phase_name": "Impuls MAX 3/6",
+      "target_fps": "MAX",
+      "samples": 10,
+      "mean_fps": 4140.1,
+      "max_fps": 4151.0,
+      "max_hb_age_ms": 428,
+      "max_observed_hb_gap_ms": 1001
+    },
+    {
+      "phase_id": 13,
+      "phase_name": "Przerwa 3/6",
+      "target_fps": 0,
+      "samples": 11,
+      "mean_fps": 0.0,
+      "max_fps": 0.0,
+      "max_hb_age_ms": 428,
+      "max_observed_hb_gap_ms": 1000
+    },
+    {
+      "phase_id": 14,
+      "phase_name": "Impuls MAX 4/6",
+      "target_fps": "MAX",
+      "samples": 10,
+      "mean_fps": 4141.0,
+      "max_fps": 4149.0,
+      "max_hb_age_ms": 428,
+      "max_observed_hb_gap_ms": 1000
+    },
+    {
+      "phase_id": 15,
+      "phase_name": "Przerwa 4/6",
+      "target_fps": 0,
+      "samples": 10,
+      "mean_fps": 0.0,
+      "max_fps": 0.0,
+      "max_hb_age_ms": 428,
+      "max_observed_hb_gap_ms": 1000
+    },
+    {
+      "phase_id": 16,
+      "phase_name": "Impuls MAX 5/6",
+      "target_fps": "MAX",
+      "samples": 10,
+      "mean_fps": 4141.2,
+      "max_fps": 4152.0,
+      "max_hb_age_ms": 428,
+      "max_observed_hb_gap_ms": 1000
+    },
+    {
+      "phase_id": 17,
+      "phase_name": "Przerwa 5/6",
+      "target_fps": 0,
+      "samples": 10,
+      "mean_fps": 0.0,
+      "max_fps": 0.0,
+      "max_hb_age_ms": 428,
+      "max_observed_hb_gap_ms": 1000
+    },
+    {
+      "phase_id": 18,
+      "phase_name": "Impuls MAX 6/6",
+      "target_fps": "MAX",
+      "samples": 11,
+      "mean_fps": 4140.8,
+      "max_fps": 4151.0,
+      "max_hb_age_ms": 428,
+      "max_observed_hb_gap_ms": 1000
+    },
+    {
+      "phase_id": 19,
+      "phase_name": "Przerwa 6/6",
+      "target_fps": 0,
+      "samples": 10,
+      "mean_fps": 0.0,
+      "max_fps": 0.0,
+      "max_hb_age_ms": 429,
+      "max_observed_hb_gap_ms": 1000
+    },
+    {
+      "phase_id": 20,
+      "phase_name": "3000 fps po impulsach",
+      "target_fps": 3000,
+      "samples": 90,
+      "mean_fps": 3000.0,
+      "max_fps": 3001.0,
+      "max_hb_age_ms": 429,
+      "max_observed_hb_gap_ms": 1000
+    },
+    {
+      "phase_id": 21,
+      "phase_name": "Regeneracja koncowa",
+      "target_fps": 0,
+      "samples": 60,
+      "mean_fps": 0.0,
+      "max_fps": 0.0,
+      "max_hb_age_ms": 430,
+      "max_observed_hb_gap_ms": 1000
+    }
+  ],
+  "notes": [
+    "Przepustowosc to bajty danych aplikacyjnych (8 bajtow/ramke), nie narzut CAN.",
+    "Missing wykrywa luki sekwencji, nie dowodzi bledu warstwy fizycznej.",
+    "BusErr/RXmiss to liczniki po stronie ESP32; zwykle narastajace od uruchomienia sterownika.",
+    "HEARTBEAT age jest wiekiem ostatniego komunikatu w chwili probkowania, nie dokladnym opoznieniem ramki.",
+    "Nie ma sprzetowego pomiaru zajetosci CAN ani gwarancji, ze kazda ramka dodana do Tx na OBC zostala wyslana."
+  ]
+}

@@ -1,0 +1,17 @@
+{
+  "run_id": "91bf76be-bb7a-47d8-b557-22dcfe3d52a2",
+  "token": 2473201081,
+  "host_start": "2026-12-02T19:26:43.936+00:00",
+  "profile": {
+    "duration_ms": 300000,
+    "orbit_ms": 90000,
+    "window_ms": 20000,
+    "period_ms": 1000,
+    "image_every_cycles": 1,
+    "max_retries": 8,
+    "drain_cycles": 2
+  },
+  "recorder_version": "autonomous-audit-1.0",
+  "start_requested": false,
+  "start_ack": false
+}

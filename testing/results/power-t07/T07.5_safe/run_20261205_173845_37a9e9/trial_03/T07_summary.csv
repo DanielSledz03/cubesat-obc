@@ -1,0 +1,2 @@
+scenario,scenario_name,trial,samples,missing_samples,coverage_pct,read_errors,saturation_samples,integration_gaps,math_overflow_samples,measured_duration_s,current_min_mA,current_mean_mA,current_max_mA,current_stddev_mA,power_min_mW,power_mean_mW,power_max_mW,power_stddev_mW,energy_J,energy_mWh,valid_no_saturation,status,error,photos_received
+T07.5,Tryb SAFE,3,10941,0,100.0,0,0,0,0,88.14299999999513,33.175,56.00403756512205,157.025,32.46810746001747,108.604,179.7619026597206,479.907,100.86153224283079,15.836182511080485,4.398939586411246,True,ok,,0

@@ -1,0 +1,2137 @@
+--- a/firmware/stm32-obc/Core/Inc/obc_camera.h
++++ b/firmware/stm32-obc/Core/Inc/obc_camera.h
+@@ -23,8 +23,10 @@
+  CAM_ERR_RELAY_REQUEST=21
+ } OBC_CameraError;
+ extern volatile OBC_CameraState obcCameraState;
+-extern volatile uint32_t obcCameraSaved,obcCameraFailed,obcCameraOverrun;
+-extern volatile uint32_t obcCameraLastImageId;
++extern volatile uint32_t obcCameraSaved,obcCameraFailed,obcCameraOverrun,obcCameraPowerTransitionNoise;
++extern volatile uint32_t obcCameraLastImageId,obcCameraUartRxBytes,obcCameraUartTxBytes;
++/* STM32 observer; no UART protocol changes. */
++void OBC_APP_TestTrace(uint8_t kind,uint8_t stage,uint32_t a,uint32_t b);
+ void OBC_CAMERA_Init(UART_HandleTypeDef *uart);
+ bool OBC_CAMERA_Request(uint32_t now);
+ void OBC_CAMERA_RelayAck(uint8_t cmd,uint8_t txid,uint8_t result,uint8_t actual);
+--- a/firmware/stm32-obc/Core/Inc/obc_can.h
++++ b/firmware/stm32-obc/Core/Inc/obc_can.h
+@@ -6,14 +6,17 @@
+ #include <stdbool.h>
+ typedef void (*OBC_CanCommandFn)(uint8_t opcode,uint8_t txid,uint8_t arg,uint32_t value);
+ typedef void (*OBC_CanRelayAckFn)(uint8_t command,uint8_t txid,uint8_t result,uint8_t actual);
+-typedef void (*OBC_CanPhotoAckFn)(uint8_t kind,uint16_t seq,uint8_t status);
++typedef void (*OBC_CanPhotoAckFn)(uint8_t kind,uint16_t seq,uint8_t status,uint16_t photo_id);
+ HAL_StatusTypeDef OBC_CAN_Init(CAN_HandleTypeDef *hcan);
+ void OBC_CAN_Poll(void);
+ void OBC_CAN_SetCallbacks(OBC_CanCommandFn c,OBC_CanRelayAckFn r,OBC_CanPhotoAckFn p);
+ void OBC_CAN_SetDownlink(bool enable);
++void OBC_CAN_SetTestTransport(bool enable);
+ bool OBC_CAN_DownlinkEnabled(void);
+ bool OBC_CAN_Send(uint16_t id,const uint8_t *p,uint8_t n);
+ void OBC_CAN_Response(uint8_t op,uint8_t txid,uint8_t status,uint32_t value);
+ bool OBC_CAN_RelayPower(uint8_t txid,bool enable);
+-extern volatile uint32_t obcCanAckCount,obcCanTxQueued,obcCanRxErrors;
++extern volatile uint32_t obcCanAckCount,obcCanTxQueued,obcCanRxErrors,obcCanRxCount,obcCanTxErrors;
++uint32_t OBC_CAN_BusStatus(void);
++uint32_t OBC_CAN_ErrorFlags(void);
+ #endif
+--- a/firmware/stm32-obc/Core/Inc/obc_mission.h
++++ b/firmware/stm32-obc/Core/Inc/obc_mission.h
+@@ -13,6 +13,7 @@
+  uint32_t orbit_ms;
+  uint32_t contact_window_ms;
+  uint32_t photo_at_ms;
++ uint32_t photo_every_cycles;
+  uint16_t simulated_battery_mv; /* synthetic value; never reported as real EPS */
+ } OBC_Mission;
+ enum { OBC_ACT_NONE=0, OBC_ACT_CONTACT_OPEN=1, OBC_ACT_CONTACT_CLOSE=2,
+--- a/firmware/stm32-obc/Core/Inc/obc_protocol.h
++++ b/firmware/stm32-obc/Core/Inc/obc_protocol.h
+@@ -24,6 +24,12 @@
+ #define OBC_ID_PHOTO_DATA   0x441U
+ #define OBC_ID_PHOTO_ACK    0x442U
+ #define OBC_ID_PHOTO_END    0x443U
++/* Opt-in audit transport; legacy 0x440..443 untouched. */
++#define OBC_ID_TEST_PHOTO_META 0x448U
++#define OBC_ID_TEST_PHOTO_DATA 0x449U
++#define OBC_ID_TEST_PHOTO_ACK  0x44aU
++#define OBC_ID_TEST_PHOTO_END  0x44bU
++#define OBC_ID_TEST_PHOTO_CRC  0x44cU
+ #define OBC_PROTOCOL_VERSION 1U
+ #define OBC_CMD_GET_STATUS     0x01U
+ #define OBC_CMD_SET_MODE       0x02U
+--- a/firmware/stm32-obc/Core/Inc/obc_sd.h
++++ b/firmware/stm32-obc/Core/Inc/obc_sd.h
+@@ -8,6 +8,7 @@
+ bool OBC_SD_Start(void);
+ void OBC_SD_Stop(void);
+ bool OBC_SD_IsReady(void);
++bool OBC_SD_ImageBusy(void);
+ bool OBC_SD_WriteLog(const char *line);
+ bool OBC_SD_ImageBegin(uint32_t *fileid);
+ bool OBC_SD_ImageWrite(const uint8_t *bytes,uint16_t count);
+@@ -23,6 +24,18 @@
+ bool OBC_SD_PhotoExists(uint32_t photo_id);
+ bool OBC_SD_PhotoMarkDelivered(uint32_t photo_id);
+ uint16_t OBC_SD_PhotoPendingCount(void);
++#define OBC_TEST_RECORD_SIZE 256U
++bool OBC_SD_TestOpen(uint32_t token,bool create);
++void OBC_SD_TestClose(void);
++bool OBC_SD_TestAppend(const char *line);
++bool OBC_SD_TestRead(uint32_t index,uint8_t out[OBC_TEST_RECORD_SIZE]);
++uint32_t OBC_SD_TestCount(void);
++uint32_t OBC_SD_TestLockToken(void); /* 0 absent, UINT32_MAX corrupt */
++bool OBC_SD_TestLockSet(uint32_t token);
++bool OBC_SD_TestLockClear(uint32_t token);
++bool OBC_SD_TestPhotoCRCWrite(uint32_t photo_id,uint32_t crc);
++bool OBC_SD_TestPhotoCRCRead(uint32_t photo_id,uint32_t *crc);
++bool OBC_SD_PhotoPendingNextAfter(uint32_t after,uint32_t *photo_id);
+ /* Used by diskio glue when FatFs is installed */
+ SD_HandleTypeDef *OBC_SD_HAL(void);
+ #endif
+--- a/firmware/stm32-obc/Core/Inc/obc_transfer.h
++++ b/firmware/stm32-obc/Core/Inc/obc_transfer.h
+@@ -3,6 +3,11 @@
+ #include <stdint.h>
+ #include <stdbool.h>
+ void OBC_TRANSFER_Init(void);
++void OBC_TRANSFER_SetRetries(uint8_t n);
++void OBC_TRANSFER_SetTestMode(bool enabled);
++uint32_t OBC_TRANSFER_Retries(void);
++void OBC_TRANSFER_Pause(void);
++void OBC_TRANSFER_Resync(void);
+ bool OBC_TRANSFER_QueuePhoto(uint32_t photo_id);
+ void OBC_TRANSFER_Ack(uint8_t kind,uint16_t seq,uint8_t status);
+ void OBC_TRANSFER_Process(uint32_t now,bool contact);
+--- a/firmware/stm32-obc/Core/Src/main.c
++++ b/firmware/stm32-obc/Core/Src/main.c
+@@ -257,11 +257,14 @@
+   hcan1.Init.TimeSeg1 = CAN_BS1_13TQ;
+   hcan1.Init.TimeSeg2 = CAN_BS2_2TQ;
+   hcan1.Init.TimeTriggeredMode = DISABLE;
+-  hcan1.Init.AutoBusOff = DISABLE;
++  hcan1.Init.AutoBusOff = ENABLE;
+   hcan1.Init.AutoWakeUp = DISABLE;
+   hcan1.Init.AutoRetransmission = DISABLE;
+   hcan1.Init.ReceiveFifoLocked = DISABLE;
+-  hcan1.Init.TransmitFifoPriority = DISABLE;
++  /* Audit and JPEG transports number consecutive frames.  FIFO request
++     priority prevents bxCAN mailbox-number arbitration from reordering frames
++     with the same standard identifier. */
++  hcan1.Init.TransmitFifoPriority = ENABLE;
+   if (HAL_CAN_Init(&hcan1) != HAL_OK)
+   {
+     Error_Handler();
+--- a/firmware/stm32-obc/Core/Src/obc_app.c
++++ b/firmware/stm32-obc/Core/Src/obc_app.c
+@@ -11,6 +11,8 @@
+ #include "obc_transfer.h"
+ #include <stdio.h>
+ #include <string.h>
++#include <stdarg.h>
++#include <limits.h>
+ static OBC_Mission mission;
+ static OBC_Temperatures temp;
+ static OBC_ImuSample imu;
+@@ -25,11 +27,104 @@
+ static uint16_t last_photo_orbit;
+ static uint32_t last_photo_detail;
+ static uint32_t now_ms(void){return HAL_GetTick();}
++/* Test commands 0x20..0x2b and diagnostic frames 0x135..0x138 are additive.
++ * All timing is controlled by the STM32 tick, not by the ground station. */
++static struct {uint32_t duration,orbit,window,period,every,retries,drain;} profile={21600000U,90000U,20000U,1000U,1U,8U,2U};
++static uint32_t token,selected_token,boot_id,reset_flags,epoch,record_seq,slot,cycle_seen,task_cycle,host_ready_ms;
++static uint32_t journal_lost,measure_elapsed,last_beacon,read_index,finish_reason,finish_time,last_read_frame;
++static uint8_t flush_retries;
++static uint32_t verified_camera_crc;
++static bool camera_crc_valid;
++static uint8_t test_phase; /* 0 normal, 1 measuring, 2 draining, 3 finished */
++static bool host_ready,read_pending,boot_record_ok,finish_pending;
++static uint8_t read_data[OBC_TEST_RECORD_SIZE];
++static uint16_t read_len,read_pos;
++#define JOURNAL_DEPTH 128U
++static char journal[JOURNAL_DEPTH][OBC_TEST_RECORD_SIZE];
++static uint8_t journal_head,journal_count;
++static void audit(char type,uint32_t now,const char *fmt,...){
++ if(test_phase!=1U&&test_phase!=2U&&test_phase!=3U)return;
++ uint32_t seq=record_seq++;
++ if(journal_count>=JOURNAL_DEPTH){journal_lost++;return;}
++ char *line=journal[(journal_head+journal_count)%JOURNAL_DEPTH];
++ int n=snprintf(line,OBC_TEST_RECORD_SIZE,"%c,%lu,%lu,%lu,%lu,%u,",type,(unsigned long)seq,(unsigned long)boot_id,(unsigned long)now,(unsigned long)OBC_Mission_OrbitNumber(&mission,now),(unsigned)test_phase);
++ if(n<0||n>=(int)(OBC_TEST_RECORD_SIZE-4U)){journal_lost++;return;}
++ va_list ap;va_start(ap,fmt);int m=vsnprintf(line+n,OBC_TEST_RECORD_SIZE-4U-(size_t)n,fmt,ap);va_end(ap);
++ if(m<0||m>=(int)(OBC_TEST_RECORD_SIZE-4U-(size_t)n)){journal_lost++;return;}
++ journal_count++;
++}
++void OBC_APP_TestTrace(uint8_t kind,uint8_t stage,uint32_t a,uint32_t b){
++ if(test_phase!=1U&&test_phase!=2U&&!(test_phase==3U&&finish_pending&&kind==1U))return;
++ if(kind==1&&stage==1U)camera_crc_valid=false;
++ if(kind==1&&stage==18U){verified_camera_crc=a;camera_crc_valid=true;}
++ if(kind==1&&stage==10U)return; /* repetitive progress; byte counters and verified end retained */
++ audit(kind==1?'C':'X',now_ms(),"%lu,%u,%lu,%lu",(unsigned long)(kind==1?task_cycle:a),(unsigned)stage,(unsigned long)a,(unsigned long)b);
++ if(kind==1&&stage==12U&&(!camera_crc_valid||!OBC_SD_TestPhotoCRCWrite(a,verified_camera_crc)))audit('E',now_ms(),"%u,%lu,%u,%u",9U,(unsigned long)a,(unsigned)mission.mode,(unsigned)mission.in_contact);
++}
++static void flush_journal(void){
++ /* Avoid long SD writes while the UART is receiving an image. Buffered
++  * records retain their original timestamps and sequence numbers. */
++ if(!journal_count||OBC_SD_ImageBusy()||obcCameraState==CAM_HEADER||obcCameraState==CAM_IMAGE)return;
++ if(OBC_SD_TestAppend(journal[journal_head])){journal_head=(journal_head+1U)%JOURNAL_DEPTH;journal_count--;flush_retries=0;}
++ else if(!OBC_SD_IsReady()){journal_lost+=journal_count;journal_count=0;flush_retries=0;}
++ else if(++flush_retries>=3U){journal_lost++;journal_head=(journal_head+1U)%JOURNAL_DEPTH;journal_count--;flush_retries=0;}
++}
++static uint16_t audit_crc(const uint8_t *p,uint16_t n){uint16_t c=0xffffU;while(n--){c^=(uint16_t)*p++<<8;for(unsigned i=0;i<8;i++)c=(uint16_t)((c&0x8000U)?((uint32_t)c<<1)^0x1021U:(uint32_t)c<<1);}return c;}
++static void audit_replay(void){
++ if(!read_pending||!OBC_CAN_DownlinkEnabled()||OBC_SD_ImageBusy()||obcCameraState==CAM_HEADER||obcCameraState==CAM_IMAGE)return;
++ /* Every frame is expanded into a JSON line by the USB gateway.  An
++  * unrestricted main-loop rate can overflow 921600 baud while CAN remains
++  * healthy, so pace replay below the serial transport capacity. */
++ uint32_t now=now_ms();
++ if((uint32_t)(now-last_read_frame)<2U)return;
++ if(!read_len){
++  if(!OBC_SD_TestRead(read_index,read_data)){read_pending=false;return;}
++  while(read_len<OBC_TEST_RECORD_SIZE-4U&&read_data[read_len])read_len++;
++  if(!read_len||read_len==OBC_TEST_RECORD_SIZE-4U){read_pending=false;read_len=0;return;}
++ }
++ if(read_pos==0U){uint16_t crc=audit_crc(read_data,read_len);uint8_t d[8]={0};OBC_PutLE32(d,read_index);d[4]=(uint8_t)read_len;d[5]=(uint8_t)(read_len>>8);d[6]=(uint8_t)crc;d[7]=(uint8_t)(crc>>8);if(OBC_CAN_Send(0x137U,d,8)){read_pos=1U;last_read_frame=now;}return;}
++ uint16_t offset=(read_pos-1U)*6U;uint8_t d[8]={0};d[0]=(uint8_t)(read_pos-1U);d[1]=(uint8_t)((read_pos-1U)>>8);
++ uint16_t n=read_len-offset;if(n>6U)n=6U;memcpy(d+2,read_data+offset,n);
++ if(OBC_CAN_Send(0x138U,d,8)){last_read_frame=now;read_pos++;if(offset+n>=read_len){read_pending=false;read_len=0;}}
++}
++static void audit_counters(char type,uint32_t now){
++ audit(type,now,"%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu",(unsigned long)obcCanRxErrors,(unsigned long)obcCanTxErrors,(unsigned long)obcCameraOverrun,(unsigned long)OBC_SD_ErrorCount(),(unsigned long)OBC_EEPROM_Info()->failures,(unsigned long)OBC_TRANSFER_Errors(),(unsigned long)obcImuErrors,(unsigned long)OBC_CAN_ErrorFlags(),(unsigned long)OBC_CAN_BusStatus());
++}
++static void final_journal(bool force){
++ if(!finish_pending||journal_count)return;
++ uint32_t now=now_ms();
++ if(obcCameraState!=CAM_OFF&&!force&&(uint32_t)(now-finish_time)<3000U)return;
++ if(obcCameraState!=CAM_OFF)audit('E',now,"%u,%lu,%u,%u",25U,(unsigned long)obcCameraState,(unsigned)mission.mode,(unsigned)mission.in_contact);
++ audit_counters('Z',now);
++ audit('F',now,"%lu,%lu,%lu,%lu,%lu",(unsigned long)finish_reason,(unsigned long)measure_elapsed,(unsigned long)(now-epoch),(unsigned long)journal_lost,(unsigned long)cycle_seen);
++ finish_pending=false;
++}
++static void change_mode(uint8_t mode,uint32_t now);
++static void log_event(uint8_t event,uint32_t value);
++static void test_finish(uint32_t now,uint32_t reason){
++ if(test_phase!=1U&&test_phase!=2U)return;
++ if(test_phase==1U)measure_elapsed=now-epoch;
++ if(obcCameraState!=CAM_OFF&&obcCameraState!=CAM_POWERDOWN){audit('E',now,"%u,%lu,%u,%u",6U,19UL,(unsigned)mission.mode,(unsigned)mission.in_contact);}
++ OBC_CAMERA_Abort();OBC_TRANSFER_Pause();
++ log_event(24U,reason);
++ finish_time=now;finish_reason=reason;test_phase=3U;finish_pending=true;host_ready=false;
++ if(mission.mode!=OBC_MODE_SAFE)change_mode(OBC_MODE_BENCH,now);
++}
++static void test_beacon(uint32_t now){
++ uint8_t d[8];OBC_PutLE32(d,boot_id);OBC_PutLE32(d+4,now);OBC_CAN_Send(0x135U,d,8);
++ OBC_PutLE32(d,token);d[4]=test_phase;d[5]=(uint8_t)mission.mode;d[6]=(uint8_t)(mission.contact_window_ms/1000U);d[7]=mission.in_contact?1U:0U;
++ OBC_CAN_Send(0x136U,d,8);
++ OBC_PutLE32(d,boot_id);OBC_PutLE32(d+4,reset_flags);OBC_CAN_Send(0x13aU,d,8);
++ if(selected_token){OBC_PutLE32(d,selected_token);OBC_PutLE32(d+4,OBC_SD_TestCount());OBC_CAN_Send(0x139U,d,8);}
++}
+ static void log_event(uint8_t event,uint32_t value){
+  uint8_t d[8]={0};char line[100];uint32_t now=now_ms();
+  OBC_PutLE32(d,value);d[4]=mission.mode;d[5]=mission.in_contact?1U:0U;
+  d[6]=OBC_SD_IsReady()?1U:0U;d[7]=(uint8_t)obcImuState;
+- OBC_EEPROM_Append(event,now,d);event_counter++;
++ bool ok=OBC_EEPROM_Append(event,now,d);event_counter++;
++ if(event==OBC_EVENT_BOOT)boot_record_ok=ok;
++ if(!ok&&(test_phase==1U||test_phase==2U))audit('E',now,"%u,%lu,%u,%u",10U,(unsigned long)OBC_EEPROM_Info()->failures,(unsigned)mission.mode,(unsigned)mission.in_contact);
++ if(test_phase==1U||test_phase==2U||(test_phase==3U&&finish_pending))audit('E',now,"%u,%lu,%u,%u",(unsigned)event,(unsigned long)value,(unsigned)mission.mode,(unsigned)mission.in_contact);
+  if(OBC_SD_IsReady()){
+   snprintf(line,sizeof(line),"E,%lu,%u,%lu,%u,%u\n",
+    (unsigned long)now,(unsigned)event,(unsigned long)value,
+@@ -41,6 +136,7 @@
+ }
+ static void request_photo(uint32_t now){
+  uint32_t orbit=OBC_Mission_OrbitNumber(&mission,now);
++ if(test_phase==1U&&obcCameraState==CAM_OFF)task_cycle=orbit;
+  last_photo_orbit=(uint16_t)(orbit>65535U?65535U:orbit);last_photo_status=1U;last_photo_detail=0U;
+  log_event(OBC_EVENT_PHOTO_DUE,orbit);
+  if(mission.mode==OBC_MODE_SAFE){last_photo_status=5U;last_photo_detail=3U;log_event(OBC_EVENT_PHOTO_ERROR,3);return;}
+@@ -49,7 +145,12 @@
+  last_photo_status=2U;
+ }
+ static void change_mode(uint8_t mode,uint32_t now){
+- if(mode==OBC_MODE_SAFE){OBC_CAMERA_Abort();OBC_SD_Stop();}
++ if(mode==mission.mode)return;
++ if(mode==OBC_MODE_SAFE){OBC_CAMERA_Abort();if(test_phase==1U||test_phase==2U){OBC_Mission_SetMode(&mission,OBC_MODE_SAFE,now);log_event(OBC_EVENT_MODE,OBC_MODE_SAFE);test_finish(now,2U);}
++  while(journal_count&&!OBC_SD_ImageBusy()&&OBC_SD_IsReady()){flush_journal();}
++  final_journal(true);
++  while(journal_count&&!OBC_SD_ImageBusy()&&OBC_SD_IsReady()){flush_journal();}
++  OBC_SD_Stop();}
+  if(mode!=OBC_MODE_SAFE&&!OBC_SD_IsReady())OBC_SD_Start();
+  OBC_Mission_SetMode(&mission,mode,now);
+  OBC_CAN_SetDownlink(OBC_Mission_CanDownlink(&mission));
+@@ -80,12 +181,47 @@
+ static void command(uint8_t op,uint8_t id,uint8_t arg,uint32_t value){
+  (void)arg;
+  uint32_t now=now_ms();uint8_t code=OBC_RESP_OK;uint32_t response=0;
++ if(test_phase==3U&&(op==OBC_CMD_TAKE_PHOTO||op==OBC_CMD_SET_AUTO_PHOTO||op==OBC_CMD_GET_PHOTO||op==OBC_CMD_SET_BLACKOUT)){OBC_CAN_Response(op,id,OBC_RESP_BUSY,0);return;}
++ if(test_phase==1U||test_phase==2U){
++  if(op==OBC_CMD_SET_MODE&&value==OBC_MODE_SAFE){change_mode(OBC_MODE_SAFE,now);OBC_CAN_Response(op,id,OBC_RESP_OK,mission.mode);return;}
++  if(op==OBC_CMD_SET_MODE||op==OBC_CMD_SET_BLACKOUT||op==OBC_CMD_TAKE_PHOTO||op==OBC_CMD_SET_AUTO_PHOTO||op==OBC_CMD_GET_PHOTO||op==OBC_CMD_DUMP_LOGS||(op>=0x20U&&op<=0x26U)||op==0x29U||op==0x2aU){OBC_CAN_Response(op,id,OBC_RESP_BUSY,0);return;}
++ }
+  switch(op){
++ case 0x20: if(value<1000U||value>604800000U)code=OBC_RESP_BAD_ARG;else profile.duration=value;break;
++ case 0x21: if(value<2000U||value>255000U||value%1000U)code=OBC_RESP_BAD_ARG;else profile.orbit=value;break;
++ case 0x22: if(value<1000U||value>254000U||value%1000U)code=OBC_RESP_BAD_ARG;else profile.window=value;break;
++ case 0x23: if(value<250U||value>60000U)code=OBC_RESP_BAD_ARG;else profile.period=value;break;
++ case 0x24: if(!(value&0xffffU)||(value>>16)>30U)code=OBC_RESP_BAD_ARG;else{profile.every=value&0xffffU;profile.retries=value>>16;}break;
++ case 0x25: if(value>20U)code=OBC_RESP_BAD_ARG;else profile.drain=value;break;
++ case 0x26:
++  if(test_phase!=0U||mission.mode!=OBC_MODE_BENCH||obcCameraState!=CAM_OFF||OBC_TRANSFER_Pending()||OBC_TRANSFER_ActivePhoto())code=OBC_RESP_BUSY;
++  else if(!value||value==UINT32_MAX||profile.window>=profile.orbit||profile.period>profile.duration||now>UINT32_MAX-profile.duration-profile.drain*profile.orbit-1000U)code=OBC_RESP_BAD_ARG;
++  else if(!OBC_SD_IsReady()){code=OBC_RESP_NO_STORAGE;response=101;}
++  else if(!OBC_EEPROM_Info()->ready){code=OBC_RESP_NO_STORAGE;response=102;}
++  else if(!boot_record_ok){code=OBC_RESP_NO_STORAGE;response=103;}
++  else if(OBC_SD_TestLockToken()!=0U)code=OBC_RESP_BUSY;
++  else if(!OBC_SD_TestOpen(value,true)){code=OBC_RESP_NO_STORAGE;response=104;}
++  else if(!OBC_SD_TestLockSet(value)){OBC_SD_TestClose();code=OBC_RESP_NO_STORAGE;response=105;}
++  else{
++   token=selected_token=value;record_seq=slot=cycle_seen=task_cycle=journal_lost=measure_elapsed=0;
++   journal_head=journal_count=flush_retries=0;read_pending=false;read_len=0;last_read_frame=0;host_ready=false;finish_pending=false;
++   OBC_TRANSFER_Init();OBC_TRANSFER_SetRetries((uint8_t)profile.retries);OBC_TRANSFER_SetTestMode(true);OBC_CAN_SetTestTransport(true);transfer_completed_seen=transfer_errors_seen=0;
++   mission.orbit_ms=profile.orbit;mission.contact_window_ms=profile.window;mission.photo_at_ms=profile.orbit/2U;mission.photo_every_cycles=profile.every;mission.blackout=false;
++   now=now_ms();epoch=now;test_phase=1U;OBC_Mission_SetMode(&mission,OBC_MODE_AUTONOMOUS,now);OBC_CAN_SetDownlink(true);
++   audit('R',now,"%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%u",(unsigned long)token,(unsigned long)profile.duration,(unsigned long)profile.orbit,(unsigned long)profile.window,(unsigned long)profile.period,(unsigned long)profile.every,(unsigned long)profile.retries,(unsigned long)profile.drain,(unsigned long)reset_flags,10000U);
++   audit_counters('B',now);log_event(OBC_EVENT_MODE,OBC_MODE_AUTONOMOUS);log_event(20U,token);log_event(OBC_EVENT_CONTACT_OPEN,1U);last_ntc=last_imu=now;response=token;
++  }break;
++ case 0x27: if(value!=token||!test_phase)code=OBC_RESP_BAD_ARG;else{test_finish(now,1U);response=token;}break;
++ case 0x28: if(selected_token&&OBC_CAN_DownlinkEnabled()){read_index=value;read_pending=true;read_len=read_pos=0;}return;
++ case 0x29: if(test_phase==1U||test_phase==2U||journal_count||finish_pending)code=OBC_RESP_BUSY;else if(!OBC_SD_TestOpen(value,false))code=OBC_RESP_NO_STORAGE;else{selected_token=value;response=value;read_pending=false;read_len=0;}break;
++ case 0x2a: if(test_phase!=3U||value!=token||journal_count||finish_pending||obcCameraState!=CAM_OFF)code=OBC_RESP_BUSY;else if(!OBC_SD_TestLockClear(token))code=OBC_RESP_NO_STORAGE;else{OBC_SD_TestClose();test_phase=0;token=selected_token=0;read_pending=false;mission.orbit_ms=OBC_ORBIT_PERIOD_MS;mission.contact_window_ms=OBC_CONTACT_WINDOW_MS;mission.photo_at_ms=OBC_PHOTO_AT_MS;mission.photo_every_cycles=1;OBC_TRANSFER_SetRetries(8);OBC_TRANSFER_SetTestMode(false);OBC_CAN_SetTestTransport(false);response=0;}break;
++ case 0x2b: case 0x2c: if(value==token&&token&&(test_phase==1U||test_phase==2U)){host_ready=true;host_ready_ms=now;if(op==0x2cU)OBC_TRANSFER_Resync();}return;
+  case OBC_CMD_GET_STATUS:
+   response=(uint32_t)mission.mode|((uint32_t)mission.in_contact<<8)|
+    ((uint32_t)OBC_SD_IsReady()<<16)|((uint32_t)OBC_EEPROM_Info()->ready<<17)|
+    ((uint32_t)(obcImuState==1)<<18);break;
+  case OBC_CMD_SET_MODE:
++  if(test_phase==3U){code=OBC_RESP_BUSY;break;}
+   if(value<OBC_MODE_BENCH||value>OBC_MODE_SAFE)code=OBC_RESP_BAD_ARG;
+   else{change_mode((uint8_t)value,now);response=mission.mode;}break;
+  case OBC_CMD_SET_BLACKOUT:
+@@ -97,7 +233,7 @@
+    OBC_CAN_SetDownlink(OBC_Mission_CanDownlink(&mission));return;
+   }break;
+  case OBC_CMD_TAKE_PHOTO:
+-  if(mission.mode==OBC_MODE_SAFE)code=OBC_RESP_BUSY;
++  if(mission.mode!=OBC_MODE_BENCH)code=OBC_RESP_BUSY;
+   else if(!OBC_SD_IsReady())code=OBC_RESP_NO_STORAGE;
+   else if(!OBC_CAMERA_Request(now))code=OBC_RESP_NOT_READY;
+   else{log_event(OBC_EVENT_PHOTO_DUE,1);response=1;}break;
+@@ -122,7 +258,7 @@
+  }
+  OBC_CAN_Response(op,id,code,response);
+ }
+-static void photo_ack(uint8_t kind,uint16_t seq,uint8_t status){OBC_TRANSFER_Ack(kind,seq,status);}
++static void photo_ack(uint8_t kind,uint16_t seq,uint8_t status,uint16_t photo_id){if(test_phase==0U||photo_id==OBC_TRANSFER_ActivePhoto())OBC_TRANSFER_Ack(kind,seq,status);}
+ static void relay_ack(uint8_t op,uint8_t id,uint8_t status,uint8_t actual){
+  OBC_CAMERA_RelayAck(op,id,status,actual);
+ }
+@@ -146,10 +282,15 @@
+  OBC_CAN_Init(can);
+  OBC_CAN_SetCallbacks(command,relay_ack,photo_ack);
+  OBC_IMU_Init(i2c);
+- OBC_EEPROM_Init(i2c);
++ reset_flags=RCC->CSR;__HAL_RCC_CLEAR_RESET_FLAGS();
++ OBC_EEPROM_Init(i2c);boot_id=OBC_EEPROM_Info()->boot_count;
+  OBC_SD_Init(sd);OBC_SD_Start();
+  OBC_TRANSFER_Init();
+  OBC_CAMERA_Init(camera_uart);
++ uint32_t old_token=OBC_SD_TestLockToken();
++ if(old_token){token=old_token;test_phase=3U;OBC_CAN_SetTestTransport(true);OBC_TRANSFER_SetTestMode(true);
++  if(old_token!=UINT32_MAX&&OBC_SD_TestOpen(old_token,false))selected_token=old_token;
++ }
+  last_ntc=last_imu=last_hb=last_hello=last_status=last_log=now;
+  hb_seq=ntc_seq=0;dump_active=false;event_counter=0;
+  transfer_completed_seen=transfer_errors_seen=0;
+@@ -160,18 +301,38 @@
+  uint32_t now=now_ms();
+  /* Uplink is always parsed, even during simulated loss of downlink. */
+  OBC_CAN_Poll();
++ now=now_ms(); /* callbacks can advance tick and change mission epoch */
++ if(test_phase==1U&&(uint32_t)(now-epoch)>=profile.duration){
++  measure_elapsed=now-epoch;mission.auto_photo_enabled=false;
++  if(cycle_seen&&profile.duration%profile.orbit==0U&&cycle_seen==profile.duration/profile.orbit)audit('E',now,"%u,%lu,%u,%u",22U,(unsigned long)cycle_seen,(unsigned)mission.mode,(unsigned)mission.in_contact);
++  test_phase=2U;
++  audit('E',now,"%u,%lu,%u,%u",23U,(unsigned long)measure_elapsed,(unsigned)mission.mode,(unsigned)mission.in_contact);
++  if(!profile.drain)test_finish(now,0U);
++ }
++ if(test_phase==2U&&((!OBC_TRANSFER_Pending()&&!OBC_SD_ImageBusy()&&obcCameraState==CAM_OFF)||(uint32_t)(now-epoch)>=profile.duration+profile.drain*profile.orbit))test_finish(now,0U);
++ if(host_ready&&(uint32_t)(now-host_ready_ms)>4000U)host_ready=false;
+  uint8_t action=OBC_Mission_Tick(&mission,now);
+  OBC_CAN_SetDownlink(OBC_Mission_CanDownlink(&mission));
+  if(action&OBC_ACT_CONTACT_OPEN){log_event(OBC_EVENT_CONTACT_OPEN,now);}
+  if(action&OBC_ACT_CONTACT_CLOSE){log_event(OBC_EVENT_CONTACT_CLOSE,now);}
+- if(action&OBC_ACT_LOW_BATT){log_event(OBC_EVENT_LOW_BATTERY,mission.simulated_battery_mv);OBC_CAMERA_Abort();OBC_SD_Stop();}
++ if(action&OBC_ACT_LOW_BATT){log_event(OBC_EVENT_LOW_BATTERY,mission.simulated_battery_mv);OBC_CAMERA_Abort();test_finish(now,2U);while(journal_count&&!OBC_SD_ImageBusy()&&OBC_SD_IsReady()){flush_journal();}
++  final_journal(true);
++  while(journal_count&&!OBC_SD_ImageBusy()&&OBC_SD_IsReady()){flush_journal();}
++  OBC_SD_Stop();}
++ if(test_phase==1U){uint32_t cycle=OBC_Mission_OrbitNumber(&mission,now);if(cycle!=cycle_seen){if(cycle_seen)audit('E',now,"%u,%lu,%u,%u",22U,(unsigned long)cycle_seen,(unsigned)mission.mode,(unsigned)mission.in_contact);cycle_seen=cycle;audit('E',now,"%u,%lu,%u,%u",21U,(unsigned long)cycle,(unsigned)mission.mode,(unsigned)mission.in_contact);}}
+  if(action&OBC_ACT_PHOTO_DUE)request_photo(now);
+  OBC_CAMERA_Process(now);
++ now=now_ms();
+  uint8_t camera_event=OBC_CAMERA_LastEvent();
+  if(camera_event==1){last_photo_status=3U;last_photo_detail=obcCameraLastImageId;log_event(OBC_EVENT_PHOTO_SAVED,obcCameraLastImageId); (void)OBC_TRANSFER_QueuePhoto(obcCameraLastImageId);}
+  if(camera_event==2){last_photo_status=5U;last_photo_detail=OBC_CAMERA_LastError();log_event(OBC_EVENT_PHOTO_ERROR,last_photo_detail);}
++ uint32_t test_elapsed=(uint32_t)(now-epoch);
++ /* Sampling slots cover [0,duration).  SD/sensor work earlier in this same
++  * loop can advance the tick past the boundary after the phase check above;
++  * never append an extra slot at exactly duration or later. */
++ bool test_sample=test_phase==1U&&test_elapsed<profile.duration&&(test_elapsed/profile.period)>=slot;
+  uint32_t ntc_period=(mission.mode==OBC_MODE_SAFE)?5000U:OBC_NTC_PERIOD_MS;
+- if((uint32_t)(now-last_ntc)>=ntc_period){
++ if(test_sample||(test_phase!=1U&&(uint32_t)(now-last_ntc)>=ntc_period)){
+   last_ntc=now;OBC_Sensors_Poll(&temp);
+   send_ntc(OBC_ID_NTC_MCU,temp.raw_mcu,temp.status_mcu,ntc_seq);
+   send_ntc(OBC_ID_NTC_SD,temp.raw_sd,temp.status_sd,ntc_seq++);
+@@ -179,13 +340,19 @@
+    log_event(OBC_EVENT_OVERHEAT,temp.raw_mcu);change_mode(OBC_MODE_SAFE,now);
+   }
+  }
+- if(mission.mode!=OBC_MODE_SAFE&&(uint32_t)(now-last_imu)>=OBC_IMU_PERIOD_MS){
++ if(mission.mode!=OBC_MODE_SAFE&&(test_sample||(test_phase!=1U&&(uint32_t)(now-last_imu)>=OBC_IMU_PERIOD_MS))){
+   last_imu=now;
++  imu.valid=false;
+   if(OBC_IMU_Poll(&imu)){
+    send_imu(OBC_ID_ACC,imu.ax,imu.ay,imu.az,imu.sequence);
+    send_imu(OBC_ID_GYRO,imu.gx,imu.gy,imu.gz,imu.sequence);
+   }
+  }
++ if(test_sample&&test_phase==1U){
++  slot=(uint32_t)(now-epoch)/profile.period;
++  audit('T',now,"%lu,%u,%u,%u,%u,%u,%u,%d,%d,%d,%d,%d,%d,%u,%u,%u,%u,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu,%u,%lu,%lu,%lu,%lu,%lu,%lu",(unsigned long)slot++,(unsigned)mission.mode,(unsigned)mission.in_contact,(unsigned)temp.raw_mcu,(unsigned)temp.raw_sd,(unsigned)temp.status_mcu,(unsigned)temp.status_sd,(int)imu.ax,(int)imu.ay,(int)imu.az,(int)imu.gx,(int)imu.gy,(int)imu.gz,(unsigned)imu.valid,(unsigned)mission.simulated_battery_mv,(unsigned)obcCameraState,(unsigned)OBC_SD_IsReady(),(unsigned long)obcCanRxErrors,(unsigned long)obcCameraOverrun,(unsigned long)OBC_SD_ErrorCount(),(unsigned long)OBC_EEPROM_Info()->failures,(unsigned long)obcCanTxQueued,(unsigned long)obcCanRxCount,(unsigned long)OBC_TRANSFER_Retries(),(unsigned long)obcCameraUartRxBytes,(unsigned long)obcCameraUartTxBytes,(unsigned)host_ready,(unsigned long)OBC_CAN_ErrorFlags(),(unsigned long)OBC_TRANSFER_Errors(),(unsigned long)journal_lost,(unsigned long)obcCanTxErrors,(unsigned long)obcImuErrors,(unsigned long)OBC_CAN_BusStatus());
++ }
++ if((uint32_t)(now-last_beacon)>=500U||((action&OBC_ACT_CONTACT_OPEN)!=0U)){last_beacon=now;test_beacon(now);}
+  if((uint32_t)(now-last_hb)>=OBC_HEARTBEAT_PERIOD_MS){
+   last_hb=now;uint8_t d[8]={OBC_PROTOCOL_VERSION,mission.mode,0,0,0,0,0,hb_seq++};
+   OBC_PutLE32(d+2,now/1000U);
+@@ -227,10 +394,12 @@
+   (unsigned)temp.status_mcu,(unsigned)temp.status_sd,
+   (int)imu.ax,(int)imu.ay,(int)imu.az,(int)imu.gx,(int)imu.gy,(int)imu.gz,
+   (unsigned)mission.mode,(unsigned)mission.in_contact);
+-  if(!OBC_SD_WriteLog(line)){log_event(OBC_EVENT_SD_ERROR,OBC_SD_ErrorCount());}
++  if(!OBC_SD_ImageBusy()&&!OBC_SD_WriteLog(line)){log_event(OBC_EVENT_SD_ERROR,OBC_SD_ErrorCount());}
+  }
+  process_dump(now);
+- OBC_TRANSFER_Process(now,OBC_Mission_CanDownlink(&mission));
++ flush_journal();audit_replay();
++ if(test_phase!=3U)OBC_TRANSFER_Process(now,OBC_Mission_CanDownlink(&mission)&&(test_phase==0U||(host_ready&&!OBC_SD_ImageBusy()&&obcCameraState!=CAM_HEADER&&obcCameraState!=CAM_IMAGE)));
++ final_journal(false);
+  uint32_t tx_done=OBC_TRANSFER_Completed(),tx_errors=OBC_TRANSFER_Errors();
+  if(tx_done!=transfer_completed_seen){transfer_completed_seen=tx_done;last_photo_status=4U;last_photo_detail=OBC_TRANSFER_LastCompletedPhoto();log_event(OBC_EVENT_PHOTO_TX_DONE,last_photo_detail);}
+  if(tx_errors!=transfer_errors_seen){transfer_errors_seen=tx_errors;log_event(OBC_EVENT_PHOTO_TX_ERROR,tx_errors);}
+--- a/firmware/stm32-obc/Core/Src/obc_camera.c
++++ b/firmware/stm32-obc/Core/Src/obc_camera.c
+@@ -32,12 +32,18 @@
+ static bool image_open;
+ /* 0=boot delay, 1=wait PONG, 2=wait PHOTO/DATA/PERF/END line. */
+ static uint8_t phase;
++static uint32_t powerdown_last_retry;
++static uint32_t transition_noise_start;
++static bool powerdown_timeout_reported;
+ 
+ volatile OBC_CameraState obcCameraState=CAM_OFF;
+ volatile uint32_t obcCameraSaved=0,obcCameraFailed=0,obcCameraOverrun=0;
+-volatile uint32_t obcCameraLastImageId=0;
++volatile uint32_t obcCameraPowerTransitionNoise=0;
++volatile uint32_t obcCameraLastImageId=0,obcCameraUartRxBytes=0,obcCameraUartTxBytes=0;
++__attribute__((weak)) void OBC_APP_TestTrace(uint8_t kind,uint8_t stage,uint32_t a,uint32_t b){(void)kind;(void)stage;(void)a;(void)b;}
+ 
+ static void diagnostic(uint8_t stage,uint8_t result,uint8_t reason,uint32_t detail){
++ OBC_APP_TestTrace(1,stage,detail,((uint32_t)result<<8)|reason);
+  uint8_t d[8]={OBC_PROTOCOL_VERSION,stage,result,reason,0,0,0,0};
+  OBC_PutLE32(d+4,detail);OBC_CAN_Send(OBC_ID_CAMERA_DIAG,d,8);
+ }
+@@ -47,15 +53,24 @@
+ }
+ void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart){
+  if(huart==camera_uart){
++  obcCameraUartRxBytes++;
+   uint16_t next=(uint16_t)((rx_head+1U)%RING_SIZE);
+-  if(next==rx_tail){obcCameraOverrun++;uart_faults++;last_uart_error=0U;}
++  if(next==rx_tail){
++   if(obcCameraState<=CAM_BOOT||obcCameraState>=CAM_POWERDOWN)obcCameraPowerTransitionNoise++;
++   else{obcCameraOverrun++;uart_faults++;last_uart_error=0U;}
++  }
+   else {rx_ring[rx_head]=rx_byte;rx_head=next;}
+   (void)HAL_UART_Receive_IT(camera_uart,&rx_byte,1);
+  }
+ }
+ void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart){
+  if(huart==camera_uart){
+-  last_uart_error=HAL_UART_GetError(huart);uart_faults++;obcCameraOverrun++;
++  last_uart_error=HAL_UART_GetError(huart);
++  /* The unpowered peer drives no valid UART level.  FE/NE/ORE while its relay
++   * is switching are retained as transition diagnostics, not protocol errors.
++   * Once PING starts (CAM_HEADER/IMAGE/CRC), every UART fault remains fatal. */
++  if(obcCameraState<=CAM_BOOT||obcCameraState>=CAM_POWERDOWN)obcCameraPowerTransitionNoise++;
++  else{uart_faults++;obcCameraOverrun++;}
+   (void)HAL_UART_Receive_IT(camera_uart,&rx_byte,1);
+  }
+ }
+@@ -70,8 +85,18 @@
+  for(unsigned i=0;i<8U;i++)crc=(crc>>1)^((crc&1U)?0xEDB88320UL:0U);
+  return crc;
+ }
++/* Called in main context after the boot interval, never inside IRQ. */
++static bool restart_rx(void){
++ if(!camera_uart||HAL_UART_AbortReceive(camera_uart)!=HAL_OK)return false;
++ __HAL_UART_CLEAR_FLAG(camera_uart,UART_CLEAR_PEF|UART_CLEAR_FEF|UART_CLEAR_NEF|UART_CLEAR_OREF);
++ __HAL_UART_SEND_REQ(camera_uart,UART_RXDATA_FLUSH_REQUEST);
++ rx_head=rx_tail=0;line_length=0;uart_faults=0;last_uart_error=0;
++ return HAL_UART_Receive_IT(camera_uart,&rx_byte,1)==HAL_OK;
++}
+ static bool send_text(const char *text){
+- return camera_uart&&HAL_UART_Transmit(camera_uart,(uint8_t*)text,(uint16_t)strlen(text),250U)==HAL_OK;
++ bool ok=camera_uart&&HAL_UART_Transmit(camera_uart,(uint8_t*)text,(uint16_t)strlen(text),250U)==HAL_OK;
++ if(ok)obcCameraUartTxBytes+=(uint32_t)strlen(text);
++ return ok;
+ }
+ static void fail_detail(uint32_t now,OBC_CameraError reason,uint8_t detail){
+  OBC_CameraState failed_state=obcCameraState;
+@@ -81,20 +106,24 @@
+  last_error=((uint32_t)transaction_id<<24)|((uint32_t)failed_state<<16)|
+             ((uint32_t)detail<<8)|(uint32_t)reason;
+  /* Power-off request has priority over optional diagnostic traffic. */
++ obcCameraState=CAM_ERROR;state_ms=HAL_GetTick();
++ powerdown_last_retry=state_ms;powerdown_timeout_reported=false;
+  (void)OBC_CAN_RelayPower(transaction_id,false);
++ OBC_APP_TestTrace(1,19,transaction_id,0);
+  diagnostic(CAM_DIAG_ERROR,1U,(uint8_t)reason,last_error);
+- obcCameraState=CAM_ERROR;
+ }
+ static void fail(uint32_t now,OBC_CameraError reason){fail_detail(now,reason,0U);}
+ bool OBC_CAMERA_Request(uint32_t now){
++ (void)now;
+  if(!camera_uart||obcCameraState!=CAM_OFF||!OBC_SD_IsReady())return false;
+  transaction_id++;last_event=0;last_error=0;rx_head=rx_tail=0;line_length=0;
+  uart_faults=0;last_uart_error=0;image_size=0;image_open=false;
++ transition_noise_start=obcCameraPowerTransitionNoise;
+  if(!OBC_CAN_RelayPower(transaction_id,true)){
+   last_error=((uint32_t)transaction_id<<24)|((uint32_t)CAM_OFF<<16)|(uint32_t)CAM_ERR_RELAY_REQUEST;
+   return false;
+  }
+- state_ms=now;diagnostic(CAM_DIAG_REQUEST,0U,0U,transaction_id);
++ state_ms=HAL_GetTick();diagnostic(CAM_DIAG_REQUEST,0U,0U,transaction_id);
+  diagnostic(CAM_DIAG_RELAY_REQUEST,0U,0U,transaction_id);
+  obcCameraState=CAM_WAIT_RELAY;return true;
+ }
+@@ -117,14 +146,16 @@
+  uint32_t actual=image_crc^0xFFFFFFFFUL;
+  if(image_received!=image_size){fail(now,CAM_ERR_END);return;}
+  if(actual!=image_crc_expected){fail_detail(now,CAM_ERR_IMAGE_CRC,(uint8_t)(actual^image_crc_expected));return;}
++ OBC_APP_TestTrace(1,18,actual,expected_sequence);
+  diagnostic(CAM_DIAG_FILE_SYNC,0U,0U,image_size);
+  if(!image_open||!OBC_SD_ImageEnd(true)){
+   image_open=false;fail_detail(now,CAM_ERR_SD_END,(uint8_t)OBC_SD_LastResult());return;
+  }
+  image_open=false;obcCameraLastImageId=file_id;obcCameraSaved++;last_event=1;
++ obcCameraState=CAM_POWERDOWN;state_ms=HAL_GetTick();
++ powerdown_last_retry=state_ms;powerdown_timeout_reported=false;
+  (void)OBC_CAN_RelayPower(transaction_id,false);
+  diagnostic(CAM_DIAG_POWERDOWN,0U,0U,file_id);
+- obcCameraState=CAM_POWERDOWN;state_ms=now;
+ }
+ static uint8_t esp_error_detail(const char *text){
+  if(strstr(text,"CAMERA_INIT"))return 1U;
+@@ -157,6 +188,7 @@
+   }
+   if(size<4UL||size>MAX_JPEG_SIZE){fail_detail(now,CAM_ERR_IMAGE_SIZE,(uint8_t)(size>>16));return false;}
+   diagnostic(CAM_DIAG_PHOTO_HEADER,0U,0U,(uint32_t)size);
++  OBC_APP_TestTrace(1,15,(uint32_t)crc,((uint32_t)width<<16)|(uint32_t)height);
+   if(!OBC_SD_ImageBegin(&file_id)){fail_detail(now,CAM_ERR_SD_BEGIN,(uint8_t)OBC_SD_LastResult());return false;}
+   image_open=true;camera_image_id=(uint32_t)id;image_size=(uint32_t)size;image_received=0;
+   image_crc_expected=(uint32_t)crc;image_crc=0xFFFFFFFFUL;expected_sequence=0;
+@@ -170,6 +202,7 @@
+   if(sscanf((char*)line,"PERF %lu %lu %lu",&id,&capture,&uart)!=3||id!=(unsigned long)camera_image_id){
+    fail(now,CAM_ERR_PROTOCOL);return false;
+   }
++  OBC_APP_TestTrace(1,17,(uint32_t)capture,(uint32_t)uart);
+   diagnostic(CAM_DIAG_RECEIVE,0U,0U,(uint32_t)uart);return true;
+  }
+  if(strncmp((char*)line,"DATA ",5U)==0){
+@@ -182,6 +215,7 @@
+   if(length==0U||length>sizeof(image_chunk)||image_received+(uint32_t)length>image_size){
+    fail_detail(now,CAM_ERR_BLOCK_LENGTH,(uint8_t)(length>>8));return false;
+   }
++  if(expected_sequence==0U)OBC_APP_TestTrace(1,16,0,0);
+   block_length=(uint16_t)length;block_received=0;block_crc_expected=(uint32_t)crc;
+   block_crc=0xFFFFFFFFUL;obcCameraState=CAM_IMAGE;state_ms=now;return true;
+  }
+@@ -192,12 +226,17 @@
+  fail(now,CAM_ERR_PROTOCOL);return false;
+ }
+ void OBC_CAMERA_Process(uint32_t now){
++ now=HAL_GetTick(); /* do not use a timestamp sampled before a CAN callback */
+  if(obcCameraState==CAM_OFF)return;
+  if(obcCameraState==CAM_POWERDOWN||obcCameraState==CAM_ERROR){
+-  if((uint32_t)(now-state_ms)>RELAY_TIMEOUT_MS){
++  if((uint32_t)(now-powerdown_last_retry)>=500U){
++   powerdown_last_retry=now;(void)OBC_CAN_RelayPower(transaction_id,false);
++  }
++  if(!powerdown_timeout_reported&&(uint32_t)(now-state_ms)>RELAY_TIMEOUT_MS){
+    uint32_t detail=((uint32_t)transaction_id<<24)|((uint32_t)obcCameraState<<16)|CAM_ERR_POWERDOWN_TIMEOUT;
++   powerdown_timeout_reported=true;
+    diagnostic(CAM_DIAG_ERROR,1U,CAM_ERR_POWERDOWN_TIMEOUT,detail);
+-   obcCameraState=CAM_OFF;
++   /* Keep blocking captures until confirmed OFF; continue OFF requests. */
+   }
+   return;
+  }
+@@ -209,8 +248,8 @@
+   if((uint32_t)(now-state_ms)>=CAMERA_BOOT_MS){
+    /* Power-up transitions can generate FE/NE/ORE or boot text. They are not a
+     * capture error: discard them only after the full ESP32-S3 boot interval. */
+-   uint32_t boot_faults=uart_faults;
+-   rx_tail=rx_head;line_length=0;uart_faults=0;last_uart_error=0;
++   uint32_t boot_faults=obcCameraPowerTransitionNoise-transition_noise_start;
++   if(!restart_rx()){fail(now,CAM_ERR_UART_RX);return;}
+    if(!send_text("PING\n")){fail(now,CAM_ERR_UART_TX);return;}
+    diagnostic(CAM_DIAG_PING,0U,0U,((boot_faults&0xFFFFU)<<16)|((now-state_ms)&0xFFFFU));
+    phase=1U;obcCameraState=CAM_HEADER;state_ms=HAL_GetTick();
+@@ -226,7 +265,7 @@
+  if((uint32_t)(now-state_ms)>timeout){fail(now,CAM_ERR_REPLY_TIMEOUT);return;}
+  uint8_t b;unsigned budget=768U;
+  while(budget--&&get_byte(&b)){
+-  state_ms=now;
++  now=HAL_GetTick();state_ms=now;
+   if(obcCameraState==CAM_IMAGE){
+    image_chunk[block_received++]=b;block_crc=crc32_step(block_crc,b);image_crc=crc32_step(image_crc,b);
+    if(block_received==block_length){
+@@ -251,5 +290,5 @@
+   }
+  }
+ }
+-void OBC_CAMERA_Abort(void){if(obcCameraState!=CAM_OFF)fail(HAL_GetTick(),CAM_ERR_ABORTED);}
++void OBC_CAMERA_Abort(void){if(obcCameraState!=CAM_OFF&&obcCameraState!=CAM_ERROR&&obcCameraState!=CAM_POWERDOWN)fail(HAL_GetTick(),CAM_ERR_ABORTED);}
+ uint8_t OBC_CAMERA_LastEvent(void){uint8_t event=last_event;last_event=0;return event;}
+--- a/firmware/stm32-obc/Core/Src/obc_can.c
++++ b/firmware/stm32-obc/Core/Src/obc_can.c
+@@ -1,11 +1,11 @@
+ #include "obc_can.h"
+ #include <string.h>
+ static CAN_HandleTypeDef *c_bus;
+-static bool c_downlink=true;
++static bool c_downlink=true,c_test_transport=false;
+ static OBC_CanCommandFn command_cb;
+ static OBC_CanRelayAckFn relay_cb;
+ static OBC_CanPhotoAckFn photo_ack_cb;
+-volatile uint32_t obcCanAckCount=0,obcCanTxQueued=0,obcCanRxErrors=0;
++volatile uint32_t obcCanAckCount=0,obcCanTxQueued=0,obcCanRxErrors=0,obcCanRxCount=0,obcCanTxErrors=0;
+ HAL_StatusTypeDef OBC_CAN_Init(CAN_HandleTypeDef *hcan) {
+  c_bus=hcan;CAN_FilterTypeDef f={0};
+  f.FilterBank=0;f.FilterMode=CAN_FILTERMODE_IDMASK;f.FilterScale=CAN_FILTERSCALE_32BIT;
+@@ -14,15 +14,24 @@
+  return HAL_CAN_Start(c_bus);
+ }
+ void OBC_CAN_SetCallbacks(OBC_CanCommandFn c,OBC_CanRelayAckFn r,OBC_CanPhotoAckFn p){command_cb=c;relay_cb=r;photo_ack_cb=p;}
++void OBC_CAN_SetTestTransport(bool enable){c_test_transport=enable;}
+ void OBC_CAN_SetDownlink(bool enable){c_downlink=enable;}
+ bool OBC_CAN_DownlinkEnabled(void){return c_downlink;}
+ static bool send_internal(uint16_t id,const uint8_t *p,uint8_t n,bool ignore_pass) {
+- if(!c_bus||(!ignore_pass&&!c_downlink)||n>8||HAL_CAN_GetTxMailboxesFreeLevel(c_bus)==0)return false;
++ if(!c_bus||(!ignore_pass&&!c_downlink)||n>8)return false;
++ /* Bounded wait for control/telemetry frames; transfer frames retain nonblocking flow control. */
++ if(HAL_CAN_GetTxMailboxesFreeLevel(c_bus)==0){
++  if(id==OBC_ID_PHOTO_DATA||id==OBC_ID_TEST_PHOTO_DATA||id==OBC_ID_LOG_CHUNK||id==0x138U)return false;
++  uint32_t start=HAL_GetTick();
++  while(HAL_CAN_GetTxMailboxesFreeLevel(c_bus)==0){
++   if((uint32_t)(HAL_GetTick()-start)>=2U)return false;
++  }
++ }
+  CAN_TxHeaderTypeDef h={0};uint32_t box;uint8_t data[8]={0};
+  h.StdId=id;h.IDE=CAN_ID_STD;h.RTR=CAN_RTR_DATA;h.DLC=n;h.TransmitGlobalTime=DISABLE;
+  if(p&&n)memcpy(data,p,n);
+  if(HAL_CAN_AddTxMessage(c_bus,&h,data,&box)==HAL_OK){obcCanTxQueued++;return true;}
+- return false;
++ obcCanTxErrors++;return false;
+ }
+ bool OBC_CAN_Send(uint16_t id,const uint8_t *p,uint8_t n){return send_internal(id,p,n,false);}
+ void OBC_CAN_Response(uint8_t op,uint8_t txid,uint8_t status,uint32_t value){
+@@ -38,13 +47,18 @@
+  while(HAL_CAN_GetRxFifoFillLevel(c_bus,CAN_RX_FIFO0)>0) {
+   CAN_RxHeaderTypeDef h={0};uint8_t d[8]={0};
+   if(HAL_CAN_GetRxMessage(c_bus,CAN_RX_FIFO0,&h,d)!=HAL_OK){obcCanRxErrors++;break;}
++  obcCanRxCount++;
+   if(h.IDE!=CAN_ID_STD||h.RTR!=CAN_RTR_DATA)continue;
+   if(h.StdId==OBC_ID_ACK&&h.DLC==3&&memcmp(d,"ACK",3)==0){obcCanAckCount++;continue;}
+   if(h.StdId==OBC_ID_COMMAND&&h.DLC==8&&d[0]==OBC_PROTOCOL_VERSION&&command_cb)
+    command_cb(d[1],d[2],d[3],OBC_LE32(d+4));
+-  if(h.StdId==OBC_ID_PHOTO_ACK&&h.DLC>=5&&d[0]==OBC_PROTOCOL_VERSION&&photo_ack_cb)
+-   photo_ack_cb(d[1],(uint16_t)d[2]|((uint16_t)d[3]<<8),d[4]);
++  if(h.StdId==(c_test_transport?OBC_ID_TEST_PHOTO_ACK:OBC_ID_PHOTO_ACK)&&h.DLC>=(c_test_transport?7U:5U)&&d[0]==OBC_PROTOCOL_VERSION&&photo_ack_cb)
++   photo_ack_cb(d[1],(uint16_t)d[2]|((uint16_t)d[3]<<8),d[4],c_test_transport?(uint16_t)((uint16_t)d[5]|((uint16_t)d[6]<<8)):(uint16_t)0U);
+   if(h.StdId==OBC_ID_RELAY_ACK&&h.DLC>=5&&d[0]==OBC_PROTOCOL_VERSION&&relay_cb)
+    relay_cb(d[1],d[2],d[3],d[4]);
+  }
+ }
++
++uint32_t OBC_CAN_ErrorFlags(void){return c_bus?HAL_CAN_GetError(c_bus):0U;}
++
++uint32_t OBC_CAN_BusStatus(void){return c_bus?c_bus->Instance->ESR:0U;}
+--- a/firmware/stm32-obc/Core/Src/obc_eeprom.c
++++ b/firmware/stm32-obc/Core/Src/obc_eeprom.c
+@@ -61,9 +61,29 @@
+  uint16_t offset=(uint16_t)(EEPROM_DATA_START+info.next_slot*32U);
+  HAL_GPIO_WritePin(EEPROM_WP_GPIO_Port,EEPROM_WP_Pin,GPIO_PIN_RESET);
+  HAL_StatusTypeDef s=HAL_I2C_Mem_Write(e_bus,i2caddr,offset,I2C_MEMADD_SIZE_16BIT,r,32,100);
+- if(s==HAL_OK)s=HAL_I2C_IsDeviceReady(e_bus,i2caddr,20,10);
++ if(s==HAL_OK){
++  HAL_Delay(6U);
++  for(unsigned attempt=0;attempt<3U;attempt++){
++   s=HAL_I2C_IsDeviceReady(e_bus,i2caddr,1U,10U);
++   if(s==HAL_OK)break;
++   if(attempt<2U)HAL_Delay(1U);
++  }
++ }
++
+  HAL_GPIO_WritePin(EEPROM_WP_GPIO_Port,EEPROM_WP_Pin,GPIO_PIN_SET);
+- if(s!=HAL_OK){info.failures++;return false;}
++
++ if(s!=HAL_OK){
++  info.failures++;
++  return false;
++ }
++
++ uint8_t verify[OBC_EEPROM_RECORD_SIZE];
++
++ if(!read_bytes(offset,verify,sizeof(verify)) ||
++    memcmp(r,verify,sizeof(r))!=0){
++  info.failures++;
++  return false;
++ }
+  info.seq++;info.next_slot=(uint16_t)((info.next_slot+1U)%OBC_EEPROM_CAPACITY);
+  if(info.count<OBC_EEPROM_CAPACITY)info.count++;
+  return true;
+--- a/firmware/stm32-obc/Core/Src/obc_mission.c
++++ b/firmware/stm32-obc/Core/Src/obc_mission.c
+@@ -8,10 +8,12 @@
+  m->orbit_ms=OBC_ORBIT_PERIOD_MS;
+  m->contact_window_ms=OBC_CONTACT_WINDOW_MS;
+  m->photo_at_ms=OBC_PHOTO_AT_MS;
++ m->photo_every_cycles=1U;
+  m->simulated_battery_mv=3700U;
+ }
+ void OBC_Mission_SetMode(OBC_Mission *m,uint8_t mode,uint32_t now) {
+  if (mode!=OBC_MODE_BENCH&&mode!=OBC_MODE_AUTONOMOUS&&mode!=OBC_MODE_SAFE) return;
++ if(m->mode==mode)return;
+  m->mode=mode; m->epoch_ms=now; m->last_photo_orbit=UINT32_MAX;
+  m->auto_photo_enabled=(mode==OBC_MODE_AUTONOMOUS);
+  m->in_contact=true; /* the orbit simulation begins at a contact window */
+@@ -35,7 +37,7 @@
+    uint32_t elapsed=total%m->orbit_ms;
+    bool contact=elapsed<m->contact_window_ms;
+    if(contact!=m->in_contact) { m->in_contact=contact; a|=contact?OBC_ACT_CONTACT_OPEN:OBC_ACT_CONTACT_CLOSE; }
+-   if(m->auto_photo_enabled&&elapsed>=m->photo_at_ms&&m->last_photo_orbit!=orbit) {
++   if(m->auto_photo_enabled&&m->photo_every_cycles&&orbit%m->photo_every_cycles==0U&&elapsed>=m->photo_at_ms&&m->last_photo_orbit!=orbit) {
+      /* At most one schedule event for the current orbit. A delayed main loop
+       * never backfills old orbits and never duplicates the current task. */
+      m->last_photo_orbit=orbit;
+--- a/firmware/stm32-obc/Core/Src/obc_sd.c
++++ b/firmware/stm32-obc/Core/Src/obc_sd.c
+@@ -11,9 +11,16 @@
+ static uint32_t errors=0;
+ static uint32_t last_result=0;
+ static uint16_t photo_pending=0;
++/* Rebuilt once from the directory at mount.  Runtime image allocation and
++ * pending-photo lookup then advance monotonically instead of rescanning the
++ * growing FAT directory for every photo/communication window. */
++static uint32_t next_photo_id=1;
++static uint32_t pending_hint=1;
+ #if OBC_ENABLE_FATFS
+ static FATFS fs;
+-static FIL logfile,image,photo_tx;
++static FIL logfile,image,photo_tx,testfile;
++static bool testopen=false,testwrite=false;
++static uint32_t testrecords=0;
+ static bool photo_tx_open=false;
+ static bool logopen=false,imageopen=false;
+ static char image_temp_path[16],image_final_path[16];
+@@ -46,15 +53,20 @@
+  snprintf(path,sizeof(path),"0:P%06lu.OK",(unsigned long)photo_id);
+  return f_stat(path,&info)==FR_OK;
+ }
+-static void recount_pending(void){
+- DIR dir;FILINFO info;photo_pending=0;
++static void rebuild_photo_index(void){
++ DIR dir;FILINFO info;photo_pending=0;next_photo_id=1;pending_hint=0;
+  if(f_opendir(&dir,"0:")!=FR_OK)return;
+  while(f_readdir(&dir,&info)==FR_OK&&info.fname[0]){
+   uint32_t id=0;
+-  if(!(info.fattrib&AM_DIR)&&photo_name_id(info.fname,&id)&&!delivered_marker(id)&&photo_pending<UINT16_MAX)
+-   photo_pending++;
++  if((info.fattrib&AM_DIR)||!photo_name_id(info.fname,&id))continue;
++  if(id>=next_photo_id&&id<999998U)next_photo_id=id+1U;
++  if(!delivered_marker(id)){
++   if(photo_pending<UINT16_MAX)photo_pending++;
++   if(!pending_hint||id<pending_hint)pending_hint=id;
++  }
+  }
+  (void)f_closedir(&dir);
++ if(!pending_hint)pending_hint=next_photo_id;
+ }
+ #endif
+ bool OBC_SD_Start(void){
+@@ -95,7 +107,7 @@
+  obc_sd_diag[0]=7;
+  obc_sd_diag[1]=0;
+  obc_sd_diag[2]=0;
+- ready=true;recount_pending();return true;
++ ready=true;rebuild_photo_index();return true;
+ fail:
+  obc_sd_diag[2]=card->ErrorCode;
+  errors++;
+@@ -104,6 +116,7 @@
+ }
+ void OBC_SD_Stop(void){
+ #if OBC_ENABLE_FATFS
++ OBC_SD_TestClose();
+  if(imageopen){f_sync(&image);f_close(&image);imageopen=false;}
+  if(logopen){f_sync(&logfile);f_close(&logfile);logopen=false;}
+  if(photo_tx_open){f_close(&photo_tx);photo_tx_open=false;}
+@@ -114,6 +127,13 @@
+  HAL_GPIO_WritePin(SD_PWR_EN_GPIO_Port,SD_PWR_EN_Pin,GPIO_PIN_RESET);
+  ready=false;
+ }
++bool OBC_SD_ImageBusy(void){
++#if OBC_ENABLE_FATFS
++ return imageopen;
++#else
++ return false;
++#endif
++}
+ bool OBC_SD_WriteLog(const char *line){
+ #if !OBC_ENABLE_FATFS
+  (void)line;return false;
+@@ -130,17 +150,21 @@
+ #else
+  if(!ready||imageopen||!fileid){last_result=(1U<<8)|FR_INVALID_OBJECT;return false;}
+  FILINFO fi;
+- for(uint32_t n=1;n<999999U;n++){
++ for(uint32_t n=next_photo_id;n<999999U;n++){
+   /* Write to an 8.3 temporary name. Only a fully verified JPEG becomes JPG. */
+   snprintf(image_final_path,sizeof(image_final_path),"0:P%06lu.JPG",(unsigned long)n);
+   snprintf(image_temp_path,sizeof(image_temp_path),"0:P%06lu.TMP",(unsigned long)n);
+   FRESULT stat_result=f_stat(image_final_path,&fi);last_result=(1U<<8)|(uint32_t)stat_result;
+   if(stat_result==FR_NO_FILE){
+-   if(f_stat(image_temp_path,&fi)==FR_OK)(void)f_unlink(image_temp_path);
++   FRESULT temp_result=f_stat(image_temp_path,&fi);
++   if(temp_result==FR_OK){
++    temp_result=f_unlink(image_temp_path);
++    if(temp_result!=FR_OK){last_result=(6U<<8)|(uint32_t)temp_result;errors++;return false;}
++   }else if(temp_result!=FR_NO_FILE){last_result=(1U<<8)|(uint32_t)temp_result;errors++;return false;}
+    FRESULT open_result=f_open(&image,image_temp_path,FA_CREATE_NEW|FA_WRITE);
+    last_result=(2U<<8)|(uint32_t)open_result;
+    if(open_result!=FR_OK){errors++;return false;}
+-   imageopen=true;*fileid=n;last_result=0;return true;
++   imageopen=true;*fileid=n;next_photo_id=n;last_result=0;return true;
+   }
+   if(stat_result!=FR_OK){errors++;return false;}
+  }
+@@ -180,6 +204,8 @@
+  last_result=(7U<<8)|(uint32_t)renamed;
+  if(renamed!=FR_OK){(void)f_unlink(image_temp_path);errors++;return false;}
+  if(photo_pending<UINT16_MAX)photo_pending++;
++ if(next_photo_id<999999U)next_photo_id++;
++ if(pending_hint>=next_photo_id-1U)pending_hint=next_photo_id-1U;
+  last_result=0;return true;
+ #endif
+ }
+@@ -231,20 +257,21 @@
+  return f_stat(path,&info)==FR_OK;
+ #endif
+ }
+-bool OBC_SD_PhotoPendingNext(uint32_t *photo_id){
+-#if !OBC_ENABLE_FATFS
+- (void)photo_id;return false;
++bool OBC_SD_PhotoPendingNext(uint32_t *photo_id){return OBC_SD_PhotoPendingNextAfter(0U,photo_id);}
++bool OBC_SD_PhotoPendingNextAfter(uint32_t after,uint32_t *photo_id){
++#if !OBC_ENABLE_FATFS
++ (void)after;(void)photo_id;return false;
+ #else
+  if(!ready||!photo_id||photo_pending==0U)return false;
+- DIR dir;FILINFO info;uint32_t best=0;
+- if(f_opendir(&dir,"0:")!=FR_OK)return false;
+- while(f_readdir(&dir,&info)==FR_OK&&info.fname[0]){
+-  uint32_t id=0;
+-  if(!(info.fattrib&AM_DIR)&&photo_name_id(info.fname,&id)&&!delivered_marker(id)&&(!best||id<best))best=id;
+- }
+- (void)f_closedir(&dir);
+- if(!best){photo_pending=0;return false;}
+- *photo_id=best;return true;
++ uint32_t candidate=after+1U;
++ if(candidate<pending_hint)candidate=pending_hint;
++ for(;candidate<next_photo_id;candidate++){
++  if(OBC_SD_PhotoIsPending(candidate)){
++   if(candidate>pending_hint)pending_hint=candidate;
++   *photo_id=candidate;return true;
++  }
++ }
++ return false;
+ #endif
+ }
+ bool OBC_SD_PhotoMarkDelivered(uint32_t photo_id){
+@@ -264,6 +291,7 @@
+  FRESULT closed=f_close(&marker);
+  if(result!=FR_OK||closed!=FR_OK||written!=sizeof(record)){(void)f_unlink(path);errors++;return false;}
+  if(photo_pending>0U)photo_pending--;
++ if(photo_id==pending_hint&&pending_hint<next_photo_id)pending_hint++;
+  return true;
+ #endif
+ }
+@@ -276,3 +304,120 @@
+  return f_lseek(&photo_tx,(FSIZE_t)offset)==FR_OK;
+ #endif
+ }
++
++/* Fixed-size zero-padded records allow direct replay by index, independently
++ * of the JPEG and legacy log. Only complete synchronized records are exposed. */
++void OBC_SD_TestClose(void){
++#if OBC_ENABLE_FATFS
++ if(testopen){if(testwrite)(void)f_sync(&testfile);(void)f_close(&testfile);}
++ testopen=testwrite=false;testrecords=0;
++#endif
++}
++bool OBC_SD_TestOpen(uint32_t token,bool create){
++#if OBC_ENABLE_FATFS
++ if(!ready||!token||imageopen)return false;
++ OBC_SD_TestClose();char path[20];snprintf(path,sizeof(path),"0:%08lX.JRN",(unsigned long)token);
++ FRESULT res=f_open(&testfile,path,create?(FA_CREATE_NEW|FA_WRITE|FA_READ):FA_READ);
++ if(res!=FR_OK)return false;
++ testopen=true;testwrite=create;testrecords=(uint32_t)(f_size(&testfile)/OBC_TEST_RECORD_SIZE);return true;
++#else
++ (void)token;(void)create;return false;
++#endif
++}
++#if OBC_ENABLE_FATFS
++static uint32_t journal_crc(const uint8_t *p,size_t n){uint32_t crc=0xffffffffU;while(n--){crc^=*p++;for(unsigned i=0;i<8;i++)crc=(crc>>1)^((crc&1U)?0xedb88320U:0U);}return crc^0xffffffffU;}
++#endif
++uint32_t OBC_SD_TestCount(void){
++#if OBC_ENABLE_FATFS
++ return testopen?testrecords:0U;
++#else
++ return 0U;
++#endif
++}
++bool OBC_SD_TestAppend(const char *line){
++#if OBC_ENABLE_FATFS
++ if(!ready||!testopen||!testwrite||imageopen||strlen(line)>=OBC_TEST_RECORD_SIZE-4U)return false;
++ uint8_t buf[OBC_TEST_RECORD_SIZE]={0};memcpy(buf,line,strlen(line));UINT n=0;
++ uint32_t crc=journal_crc(buf,OBC_TEST_RECORD_SIZE-4U);for(unsigned i=0;i<4;i++)buf[OBC_TEST_RECORD_SIZE-4U+i]=(uint8_t)(crc>>(i*8U));
++ if(f_lseek(&testfile,(FSIZE_t)testrecords*OBC_TEST_RECORD_SIZE)!=FR_OK||
++    f_write(&testfile,buf,sizeof(buf),&n)!=FR_OK||n!=sizeof(buf)||f_sync(&testfile)!=FR_OK){errors++;return false;}
++ testrecords++;return true;
++#else
++ (void)line;return false;
++#endif
++}
++bool OBC_SD_TestRead(uint32_t index,uint8_t out[OBC_TEST_RECORD_SIZE]){
++#if OBC_ENABLE_FATFS
++ if(!ready||!testopen||imageopen||index>=testrecords)return false;
++ UINT n=0;
++ if(f_lseek(&testfile,(FSIZE_t)index*OBC_TEST_RECORD_SIZE)!=FR_OK||f_read(&testfile,out,OBC_TEST_RECORD_SIZE,&n)!=FR_OK||n!=OBC_TEST_RECORD_SIZE){errors++;return false;}
++ uint32_t crc=0;for(unsigned i=0;i<4;i++)crc|=(uint32_t)out[OBC_TEST_RECORD_SIZE-4U+i]<<(i*8U);
++ if(crc!=journal_crc(out,OBC_TEST_RECORD_SIZE-4U)){errors++;return false;}
++ return true;
++#else
++ (void)index;(void)out;return false;
++#endif
++}
++
++bool OBC_SD_TestPhotoCRCWrite(uint32_t photo_id,uint32_t crc){
++#if OBC_ENABLE_FATFS
++ char path[16];FIL file;UINT n=0;uint8_t b[4];
++ if(!ready||!photo_id||photo_id>999999U){errors++;return false;}
++ snprintf(path,sizeof(path),"0:P%06lu.CRC",(unsigned long)photo_id);
++ for(unsigned i=0;i<4;i++)b[i]=(uint8_t)(crc>>(i*8U));
++ if(f_open(&file,path,FA_CREATE_ALWAYS|FA_WRITE)!=FR_OK){errors++;return false;}
++ FRESULT a=f_write(&file,b,sizeof(b),&n),s=f_sync(&file),c=f_close(&file);
++ if(a!=FR_OK||s!=FR_OK||c!=FR_OK||n!=sizeof(b)){errors++;(void)f_unlink(path);return false;}return true;
++#else
++ (void)photo_id;(void)crc;return false;
++#endif
++}
++bool OBC_SD_TestPhotoCRCRead(uint32_t photo_id,uint32_t *crc){
++#if OBC_ENABLE_FATFS
++ char path[16];FIL file;UINT n=0;uint8_t b[4];
++ if(!ready||!crc||!photo_id||photo_id>999999U)return false;
++ snprintf(path,sizeof(path),"0:P%06lu.CRC",(unsigned long)photo_id);
++ if(f_open(&file,path,FA_READ)!=FR_OK){errors++;return false;}
++ FRESULT a=f_read(&file,b,sizeof(b),&n),c=f_close(&file);
++ if(a!=FR_OK||c!=FR_OK||n!=sizeof(b)){errors++;return false;}
++ *crc=0;for(unsigned i=0;i<4;i++)*crc|=(uint32_t)b[i]<<(i*8U);return true;
++#else
++ (void)photo_id;(void)crc;return false;
++#endif
++}
++
++/* Persistent interlock: after a reset do not let the normal gateway ACK test
++ * images before the operator has recovered the old test journal. */
++uint32_t OBC_SD_TestLockToken(void){
++#if OBC_ENABLE_FATFS
++ if(!ready)return 0U;
++ FIL f;UINT n=0;uint8_t b[8];FRESULT a=f_open(&f,"0:S1TEST.LCK",FA_READ);
++ if(a==FR_NO_FILE)return 0U;
++ if(a!=FR_OK){errors++;return UINT32_MAX;}
++ a=f_read(&f,b,sizeof(b),&n);FRESULT c=f_close(&f);
++ if(a!=FR_OK||c!=FR_OK||n!=sizeof(b)){errors++;return UINT32_MAX;}
++ uint32_t token=0,inv=0;for(unsigned i=0;i<4;i++){token|=(uint32_t)b[i]<<(8U*i);inv|=(uint32_t)b[i+4U]<<(8U*i);}
++ if(!token||token==UINT32_MAX||inv!=~token){errors++;return UINT32_MAX;}return token;
++#else
++ return 0U;
++#endif
++}
++bool OBC_SD_TestLockSet(uint32_t token){
++#if OBC_ENABLE_FATFS
++ if(!ready||!token||token==UINT32_MAX)return false;
++ FIL f;UINT n=0;uint8_t b[8];for(unsigned i=0;i<4;i++){b[i]=(uint8_t)(token>>(8U*i));b[i+4U]=(uint8_t)((~token)>>(8U*i));}
++ if(f_open(&f,"0:S1TEST.LCK",FA_CREATE_NEW|FA_WRITE)!=FR_OK){errors++;return false;}
++ FRESULT a=f_write(&f,b,sizeof(b),&n),s=f_sync(&f),c=f_close(&f);
++ if(a!=FR_OK||s!=FR_OK||c!=FR_OK||n!=sizeof(b)){errors++;return false;}return true;
++#else
++ (void)token;return false;
++#endif
++}
++bool OBC_SD_TestLockClear(uint32_t token){
++#if OBC_ENABLE_FATFS
++ if(!ready||!token||token==UINT32_MAX||OBC_SD_TestLockToken()!=token)return false;
++ if(f_unlink("0:S1TEST.LCK")!=FR_OK){errors++;return false;}return true;
++#else
++ (void)token;return false;
++#endif
++}
+--- a/firmware/stm32-obc/Core/Src/obc_transfer.c
++++ b/firmware/stm32-obc/Core/Src/obc_transfer.c
+@@ -3,19 +3,31 @@
+ #include "obc_sd.h"
+ #include "obc_can.h"
+ #include "obc_protocol.h"
++#include "obc_camera.h"
+ #include <string.h>
+ #define WAIT_ACK_MS 750U
+ #define MAX_RETRIES 8U
+ #define QUEUE_DEPTH 8U
+-static uint32_t queue[QUEUE_DEPTH],fileid,filesize,ack_time;
++static uint32_t queue[QUEUE_DEPTH],fileid,filesize,ack_time,expected_crc;
+ static uint8_t qhead,qtail,qcount,state,retries,last_data[8],last_id;
+ static uint16_t seq;
+ static bool active,last_contact,waiting;
+-static uint32_t completed,errors,retry_after,last_completed_photo;
+-/* state 0 idle, 1 meta, 2 data, 3 end, 4 persist delivered marker */
+-void OBC_TRANSFER_Init(void){qhead=qtail=qcount=state=retries=0;seq=0;active=waiting=last_contact=false;completed=errors=last_completed_photo=0;}
++static uint32_t completed,errors,retry_after,last_completed_photo,total_retries;
++static uint8_t max_retries=MAX_RETRIES;
++static bool strict_retries;
++static uint32_t skip_through;
++static uint32_t retry_scan_after;
++/* state 0 idle, 1 meta, 2 data, 3 end, 4 persist delivered marker, 5 test CRC */
++void OBC_TRANSFER_Init(void){qhead=qtail=qcount=state=retries=0;seq=0;active=waiting=last_contact=false;completed=errors=last_completed_photo=total_retries=retry_after=0;max_retries=MAX_RETRIES;strict_retries=false;skip_through=retry_scan_after=0;}
++void OBC_TRANSFER_SetTestMode(bool enabled){strict_retries=enabled;skip_through=retry_scan_after=0;}
++void OBC_TRANSFER_SetRetries(uint8_t n){max_retries=n;}
++uint32_t OBC_TRANSFER_Retries(void){return total_retries;}
++void OBC_TRANSFER_Pause(void){if(active&&last_contact)OBC_APP_TestTrace(2,2,fileid,seq);OBC_SD_PhotoTxClose();active=waiting=last_contact=false;state=0;qhead=qtail=qcount=0;}
++void OBC_TRANSFER_Resync(void){if(active&&last_contact)OBC_APP_TestTrace(2,2,fileid,seq);last_contact=false;waiting=false;}
+ bool OBC_TRANSFER_QueuePhoto(uint32_t n){
+- if(!n||n>65535U||qcount==QUEUE_DEPTH||!OBC_SD_PhotoExists(n))return false;
++ if(!n||n>65535U||!OBC_SD_PhotoExists(n))return false;
++ if(strict_retries)return true; /* scan persistent queue in ID order */
++ if(qcount==QUEUE_DEPTH)return false;
+  if(active&&fileid==n)return true;
+  for(uint8_t i=0,pos=qhead;i<qcount;i++,pos=(uint8_t)((pos+1U)%QUEUE_DEPTH))if(queue[pos]==n)return true;
+  queue[qtail]=n;qtail=(uint8_t)((qtail+1U)%QUEUE_DEPTH);qcount++;return true;
+@@ -28,19 +40,25 @@
+ static void stop(bool ok){
+  OBC_SD_PhotoTxClose();
+  active=false;waiting=false;state=0;
+- if(ok){completed++;last_completed_photo=fileid;}else errors++;
++ OBC_APP_TestTrace(2,ok?4:5,fileid,seq);
++ if(ok){completed++;last_completed_photo=fileid;}else{errors++;if(strict_retries&&fileid>skip_through)skip_through=fileid;}
++}
++static bool wire_send(uint16_t can_id,const uint8_t d[8]){
++ if(strict_retries&&can_id>=OBC_ID_PHOTO_META&&can_id<=OBC_ID_PHOTO_END)can_id+=8U;
++ return OBC_CAN_Send(can_id,d,8);
+ }
+ static bool send(uint16_t can_id,const uint8_t d[8],uint32_t now){
+- if(!OBC_CAN_Send(can_id,d,8))return false;
+- memcpy(last_data,d,8);last_id=(uint8_t)(can_id-OBC_ID_PHOTO_META); /* 0,1,3 */
++ if(!wire_send(can_id,d))return false;
++ memcpy(last_data,d,8);last_id=(uint8_t)(can_id-OBC_ID_PHOTO_META); /* 0,1,3,12=CRC */
+  waiting=true;ack_time=now;retries=0;return true;
+ }
+ void OBC_TRANSFER_Ack(uint8_t kind,uint16_t ackseq,uint8_t status){
+  if(!active||!waiting||status!=0)return;
++ if(state==5&&kind==4&&ackseq==0U){waiting=false;state=1;return;}
+  if(state==1&&kind==0){
+   /* META ACK carries the gateway's next sequence. This resumes after an OBC
+    * reset or blackout without sending already accepted JPEG bytes twice. */
+-  if((uint32_t)ackseq*6U>filesize)return;
++  if((uint32_t)ackseq>(filesize+5U)/6U)return;
+   seq=ackseq;waiting=false;state=2;
+  }else if((state==2&&kind==1&&ackseq==seq)||(state==3&&kind==3&&ackseq==seq)){
+   waiting=false;
+@@ -49,39 +67,53 @@
+  }
+ }
+ void OBC_TRANSFER_Process(uint32_t now,bool contact){
+- if(!contact){last_contact=false;return;}
+- if((int32_t)(now-retry_after)<0)return;
++ if(!contact){if(last_contact&&active)OBC_APP_TestTrace(2,2,fileid,seq);last_contact=false;return;}
++ if(retry_after&&(int32_t)(now-retry_after)<0)return;
++ retry_after=0;
+  if(!last_contact){
+   /* New contact: explicitly repeat metadata, keep the acknowledged data offset. */
+   last_contact=true;
+-  if(active){waiting=false;state=1;}
++  if(active){waiting=false;state=strict_retries?5U:1U;OBC_APP_TestTrace(2,3,fileid,seq);}
+  }
+  if(!active){
++  while(qcount&&strict_retries&&queue[qhead]<=skip_through){qhead=(uint8_t)((qhead+1U)%QUEUE_DEPTH);qcount--;}
+   if(qcount){fileid=queue[qhead];qhead=(uint8_t)((qhead+1U)%QUEUE_DEPTH);qcount--;}
+-  else if(!OBC_SD_PhotoPendingNext(&fileid))return;
+-  if(!OBC_SD_PhotoTxOpen(fileid,&filesize)){errors++;return;}
+-  if(filesize>393210U){stop(false);return;}
+-  seq=0;state=1;active=true;waiting=false;
++  else{
++   if(strict_retries&&retry_scan_after&&(int32_t)(now-retry_scan_after)<0)return;
++   retry_scan_after=0;
++   if(!OBC_SD_PhotoPendingNextAfter(strict_retries?skip_through:0U,&fileid)){retry_scan_after=now+1000U;return;}
++  }
++  if(!OBC_SD_PhotoTxOpen(fileid,&filesize)){if(strict_retries)stop(false);else errors++;return;}
++  if(filesize>393210U||fileid>65535U||(strict_retries&&!OBC_SD_TestPhotoCRCRead(fileid,&expected_crc))){stop(false);return;}
++  seq=0;state=strict_retries?5U:1U;active=true;waiting=false;OBC_APP_TestTrace(2,1,fileid,filesize);
++  /* Directory/file access above may have blocked.  Send the first frame on
++   * the next main-loop pass so its ACK deadline is based on a fresh tick. */
++  return;
+  }
+  if(state==4){
+   if(OBC_SD_PhotoMarkDelivered(fileid))stop(true);
+-  else {errors++;retry_after=now+1000U;}
++  else {if(strict_retries)stop(false);else errors++;retry_after=now+1000U;}
+   return;
+  }
+  if(waiting){
+   if((uint32_t)(now-ack_time)<WAIT_ACK_MS)return;
+-  if(retries>=MAX_RETRIES){
++  if(retries>=max_retries){
+    /* Cool down; never fabricate successful delivery. */
++   OBC_APP_TestTrace(2,6,fileid,seq);
++   if(strict_retries){stop(false);return;}
+    last_contact=false;retry_after=now+5000U;return;
+   }
+   uint16_t can_id=OBC_ID_PHOTO_META;
+   if(last_id==1)can_id=OBC_ID_PHOTO_DATA;
+   else if(last_id==3)can_id=OBC_ID_PHOTO_END;
+-  if(OBC_CAN_Send(can_id,last_data,8)){ack_time=now;retries++;}
++  else if(last_id==12)can_id=OBC_ID_TEST_PHOTO_CRC;
++  if(wire_send(can_id,last_data)){ack_time=now;retries++;total_retries++;OBC_APP_TestTrace(2,7,fileid,seq);}
+   return;
+  }
+  uint8_t d[8]={0};
+- if(state==1){
++ if(state==5){
++  d[0]=OBC_PROTOCOL_VERSION;d[1]=1;d[2]=(uint8_t)fileid;d[3]=(uint8_t)(fileid>>8);OBC_PutLE32(d+4,expected_crc);send(OBC_ID_TEST_PHOTO_CRC,d,now);
++ }else if(state==1){
+   d[0]=OBC_PROTOCOL_VERSION;d[1]=1;
+   d[2]=(uint8_t)fileid;d[3]=(uint8_t)(fileid>>8);
+   OBC_PutLE32(d+4,filesize);
+--- /dev/null
++++ b/firmware/stm32-obc/tests/run_autonomous_transfer.sh
+@@ -0,0 +1,17 @@
++#!/bin/sh
++set -eu
++cd "$(dirname "$0")/.."
++D=$(mktemp -d); trap 'rm -rf "$D"' EXIT HUP INT TERM
++cp Core/Inc/obc_{camera,can,protocol,sd,transfer}.h "$D/" 2>/dev/null || cp Core/Inc/obc_camera.h Core/Inc/obc_can.h Core/Inc/obc_protocol.h Core/Inc/obc_sd.h Core/Inc/obc_transfer.h "$D/"
++cat > "$D/main.h" <<'HAL'
++#ifndef TEST_HAL_H
++#define TEST_HAL_H
++#include <stdint.h>
++typedef struct { int unused; } UART_HandleTypeDef;
++typedef struct { int unused; } CAN_HandleTypeDef;
++typedef struct { int unused; } SD_HandleTypeDef;
++typedef enum { HAL_OK, HAL_ERROR } HAL_StatusTypeDef;
++#endif
++HAL
++cc -std=c11 -Wall -Wextra -Werror -I"$D" tests/test_autonomous_transfer.c Core/Src/obc_transfer.c -o "$D/test"
++"$D/test"
+--- /dev/null
++++ b/firmware/stm32-obc/tests/run_camera.sh
+@@ -0,0 +1,29 @@
++#!/bin/sh
++set -eu
++cd "$(dirname "$0")/.."
++D=$(mktemp -d); trap 'rm -rf "$D"' EXIT HUP INT TERM
++cp Core/Inc/obc_camera.h Core/Inc/obc_can.h Core/Inc/obc_protocol.h Core/Inc/obc_sd.h "$D/"
++cat > "$D/main.h" <<'HAL'
++#ifndef TEST_HAL_H
++#define TEST_HAL_H
++#include <stdint.h>
++typedef struct { int unused; } UART_HandleTypeDef;
++typedef struct { int unused; } CAN_HandleTypeDef;
++typedef struct { int unused; } SD_HandleTypeDef;
++typedef enum { HAL_OK, HAL_ERROR } HAL_StatusTypeDef;
++uint32_t HAL_GetTick(void);
++HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef *,uint8_t *,uint16_t);
++HAL_StatusTypeDef HAL_UART_AbortReceive(UART_HandleTypeDef *);
++HAL_StatusTypeDef HAL_UART_Transmit(UART_HandleTypeDef *,uint8_t *,uint16_t,uint32_t);
++uint32_t HAL_UART_GetError(UART_HandleTypeDef *);
++#define UART_CLEAR_PEF 1
++#define UART_CLEAR_FEF 2
++#define UART_CLEAR_NEF 4
++#define UART_CLEAR_OREF 8
++#define UART_RXDATA_FLUSH_REQUEST 1
++#define __HAL_UART_CLEAR_FLAG(h,f) ((void)(h),(void)(f))
++#define __HAL_UART_SEND_REQ(h,f) ((void)(h),(void)(f))
++#endif
++HAL
++cc -std=c11 -Wall -Wextra -Werror -I"$D" tests/test_camera_timing.c Core/Src/obc_camera.c -o "$D/test"
++"$D/test"
+--- /dev/null
++++ b/firmware/stm32-obc/tests/test_autonomous_transfer.c
+@@ -0,0 +1,31 @@
++/* Synthetic seven-byte payload, never stored in results. Test real sender. */
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++#include "obc_transfer.h"
++#include "obc_protocol.h"
++static uint8_t frame[8]; static uint16_t id; static unsigned sent,marks; static uint32_t offset; static bool pending;
++void OBC_APP_TestTrace(uint8_t kind,uint8_t stage,uint32_t a,uint32_t b){(void)kind;(void)stage;(void)a;(void)b;}
++bool OBC_CAN_Send(uint16_t cid,const uint8_t *d,uint8_t n){assert(n==8);id=cid;memcpy(frame,d,8);sent++;return true;}
++bool OBC_SD_PhotoExists(uint32_t p){return p==1;}
++bool OBC_SD_PhotoPendingNextAfter(uint32_t after,uint32_t *p){if(!pending||after>=1)return false;*p=1;return true;}
++uint16_t OBC_SD_PhotoPendingCount(void){return pending;}
++bool OBC_SD_PhotoTxOpen(uint32_t p,uint32_t *n){assert(p==1);*n=7;return true;}
++void OBC_SD_PhotoTxClose(void){}
++bool OBC_SD_TestPhotoCRCRead(uint32_t p,uint32_t *crc){assert(p==1);*crc=0x12345678;return true;}
++bool OBC_SD_PhotoTxSeek(uint32_t o){offset=o;return true;}
++bool OBC_SD_PhotoTxRead(uint8_t *out,uint16_t max,uint16_t *n){*n=7-offset;if(*n>max)*n=max;for(unsigned i=0;i<*n;i++)out[i]=(uint8_t)(offset+i);return true;}
++bool OBC_SD_PhotoMarkDelivered(uint32_t p){assert(p==1);marks++;pending=false;return true;}
++int main(void){
++ pending=true;OBC_TRANSFER_Init();OBC_TRANSFER_SetTestMode(true);OBC_TRANSFER_SetRetries(1);
++ OBC_TRANSFER_Process(0,true);OBC_TRANSFER_Process(0,true);assert(id==0x44c&&frame[4]==0x78);OBC_TRANSFER_Ack(4,0,0);
++ OBC_TRANSFER_Process(1,true);assert(id==0x448);OBC_TRANSFER_Ack(0,0,0);
++ OBC_TRANSFER_Process(2,true);assert(id==0x449&&frame[2]==0&&frame[7]==5);OBC_TRANSFER_Ack(1,0,0);
++ OBC_TRANSFER_Process(3,false);unsigned before=sent;OBC_TRANSFER_Process(100,false);assert(sent==before);
++ OBC_TRANSFER_Process(101,true);assert(id==0x44c);OBC_TRANSFER_Ack(4,0,0);OBC_TRANSFER_Process(102,true);assert(id==0x448);OBC_TRANSFER_Ack(0,1,0);
++ OBC_TRANSFER_Process(103,true);assert(id==0x449&&frame[0]==1&&frame[2]==6);OBC_TRANSFER_Ack(1,1,0);
++ OBC_TRANSFER_Process(104,true);OBC_TRANSFER_Process(105,true);assert(id==0x44b&&marks==0);OBC_TRANSFER_Process(855,true);assert(OBC_TRANSFER_Retries()==1&&marks==0);OBC_TRANSFER_Ack(3,2,0);OBC_TRANSFER_Process(856,true);assert(marks==1&&OBC_TRANSFER_Completed()==1);
++ pending=true;OBC_TRANSFER_Init();OBC_TRANSFER_SetTestMode(true);OBC_TRANSFER_SetRetries(0);OBC_TRANSFER_Process(0,true);OBC_TRANSFER_Process(0,true);OBC_TRANSFER_Process(750,true);assert(OBC_TRANSFER_Errors()==1&&pending&&marks==1);before=sent;OBC_TRANSFER_Process(751,true);assert(sent==before);
++ OBC_TRANSFER_Init();OBC_TRANSFER_Process(0,true);OBC_TRANSFER_Process(0,true);assert(id==0x440);
++ puts("PASS: test CRC, pause/resume, ACK-gated delivery, retry limit, legacy META");return 0;
++}
+--- /dev/null
++++ b/firmware/stm32-obc/tests/test_camera_timing.c
+@@ -0,0 +1,36 @@
++#include <assert.h>
++#include <stdio.h>
++#include <string.h>
++#include "obc_camera.h"
++#include "obc_can.h"
++#include "obc_sd.h"
++static uint32_t tick; static unsigned ping_count,off_count,rx_restarts; static uint8_t tx;
++uint32_t HAL_GetTick(void){return tick;}
++HAL_StatusTypeDef HAL_UART_Receive_IT(UART_HandleTypeDef *h,uint8_t *b,uint16_t n){(void)h;(void)b;(void)n;return HAL_OK;}
++HAL_StatusTypeDef HAL_UART_AbortReceive(UART_HandleTypeDef *h){(void)h;rx_restarts++;return HAL_OK;}
++uint32_t HAL_UART_GetError(UART_HandleTypeDef *h){(void)h;return 8;}
++HAL_StatusTypeDef HAL_UART_Transmit(UART_HandleTypeDef *h,uint8_t *p,uint16_t n,uint32_t t){(void)h;(void)t;if(n==5&&!memcmp(p,"PING\n",5))ping_count++;return HAL_OK;}
++bool OBC_CAN_Send(uint16_t id,const uint8_t *p,uint8_t n){(void)id;(void)p;(void)n;return true;}
++bool OBC_CAN_RelayPower(uint8_t id,bool on){tx=id;if(!on)off_count++;return true;}
++bool OBC_SD_IsReady(void){return true;}
++bool OBC_SD_ImageEnd(bool keep){(void)keep;return true;}
++bool OBC_SD_ImageBegin(uint32_t *id){*id=1;return true;}
++bool OBC_SD_ImageWrite(const uint8_t *p,uint16_t n){(void)p;(void)n;return true;}
++uint32_t OBC_SD_LastResult(void){return 0;}
++int main(void){
++ UART_HandleTypeDef uart={0};OBC_CAMERA_Init(&uart);
++ for(unsigned i=0;i<300;i++){
++  tick=(i==0)?UINT32_MAX-1000U:tick+100U;
++  uint32_t old=tick;unsigned p=ping_count,r=rx_restarts,o=off_count;
++  assert(OBC_CAMERA_Request(old));tick+=10;
++  OBC_CAMERA_RelayAck(1,tx,0,1);OBC_CAMERA_Process(old);
++  assert(obcCameraState==CAM_BOOT&&ping_count==p);
++  tick+=1999;OBC_CAMERA_Process(old);assert(ping_count==p);
++  tick++;OBC_CAMERA_Process(old);assert(ping_count==p+1&&rx_restarts==r+1&&obcCameraState==CAM_HEADER);
++  OBC_CAMERA_Abort();assert(off_count==o+1&&obcCameraState==CAM_ERROR);
++  tick+=500;OBC_CAMERA_Process(old);assert(off_count==o+2);
++  tick+=2501;OBC_CAMERA_Process(old);assert(obcCameraState==CAM_ERROR&&off_count==o+3);
++  assert(!OBC_CAMERA_Request(tick));OBC_CAMERA_RelayAck(1,tx,0,0);assert(obcCameraState==CAM_OFF);
++ }
++ puts("PASS: 300 cycles of boot timing, stale tick, wraparound, power-off retries and ACK gating");return 0;
++}
+--- a/firmware/stm32-obc/tests/test_mission.c
++++ b/firmware/stm32-obc/tests/test_mission.c
+@@ -9,9 +9,10 @@
+  assert(OBC_Mission_CanDownlink(&m));
+  assert(m.auto_photo_enabled);
+  /* Three complete 90 s orbits: one and only one photo at/after second 45. */
+- for(uint32_t orbit=0;orbit<3;orbit++){
++ for(uint32_t orbit=0;orbit<1000;orbit++){
+   uint32_t base=orbit*90000U;
+   if(orbit>0){assert(OBC_Mission_Tick(&m,base)&OBC_ACT_CONTACT_OPEN);assert(OBC_Mission_CanDownlink(&m));}
++  OBC_Mission_SetMode(&m,OBC_MODE_AUTONOMOUS,base+1U);
+   assert(OBC_Mission_OrbitNumber(&m,base)==orbit+1U);
+   assert(OBC_Mission_OrbitElapsed(&m,base)==0U);
+   assert(OBC_Mission_Tick(&m,base+19999U)==0U);
+@@ -25,8 +26,8 @@
+  m.blackout=true;assert(!OBC_Mission_CanDownlink(&m));
+  m.blackout=false;
+  m.simulated_battery_mv=3200;
+- assert((OBC_Mission_Tick(&m,270001)&OBC_ACT_LOW_BATT)!=0);
++ assert((OBC_Mission_Tick(&m,90000001)&OBC_ACT_LOW_BATT)!=0);
+  assert(m.mode==OBC_MODE_SAFE);
+- printf("PASS: 3 orbits, one photo/orbit at 45 s, blackout, BENCH and SAFE\n");
++ printf("PASS: 1000 orbits, one photo/orbit at 45 s, blackout, BENCH and SAFE\n");
+  return 0;
+ }
+--- a/firmware/esp32-can-gateway/src/main.cpp
++++ b/firmware/esp32-can-gateway/src/main.cpp
+@@ -60,6 +60,8 @@
+ #define BUZZER_GPIO 2
+ 
+ #define STATION_TIMEOUT_MS 4000UL
++#define OBC_LINK_TIMEOUT_MS 3500UL
++#define OBC_CONTACT_WINDOW_MS 20000UL
+ #ifndef HOST_SERIAL_BAUD
+ #define HOST_SERIAL_BAUD 921600UL
+ #endif
+@@ -125,10 +127,22 @@
+ #define PENDING_COUNT 8U
+ 
+ static bool canReady = false;
++static uint32_t contactWindowMs=OBC_CONTACT_WINDOW_MS;
++static bool obcBootKnown=false;
++static uint32_t obcBootId=0,obcUptime=0;
+ 
+ static bool cameraArmed = false;
+ static uint8_t obcMode = 0U;
+ static bool stationConnected = false;
++static bool canRunning = false;
++static bool obcSeen = false;
++static uint32_t lastObcActivityMs = 0;
++static bool contactKnown = false;
++static bool contactOpen = false;
++static bool contactTimed = false;
++static uint32_t contactStartMs = 0;
++static uint32_t contactDurationMs = 0;
++static bool forcedBlackout = false;
+ static uint32_t lastStationActivityMs = 0;
+ static bool buzzerReady = false;
+ 
+@@ -145,7 +159,7 @@
+ static bool serialOverflow = false;
+ 
+ static bool cameraPermission() {
+-  return cameraArmed || obcMode == 2U;
++  return obcMode != 3U && (cameraArmed || obcMode == 2U);
+ }
+ 
+ struct PendingCommand {
+@@ -377,6 +391,19 @@
+     case 8: return "set_auto_photo";
+ 
+     case 9: return "get_photo";
++    case 32: return "test_duration";
++    case 33: return "test_orbit";
++    case 34: return "test_window";
++    case 35: return "test_period";
++    case 36: return "test_cadence";
++    case 37: return "test_drain";
++    case 38: return "test_start";
++    case 39: return "test_stop";
++    case 40: return "test_read";
++    case 41: return "test_select";
++    case 42: return "test_release";
++    case 43: return "test_host_ready";
++
+ 
+     default: return "unknown";
+ 
+@@ -470,11 +497,42 @@
+   else setBuzzerFrequency(0);
+ }
+ 
++// USB heartbeat is independent of the simulated OBC contact window.
++static void noteObcActivity(uint8_t mode, uint32_t now) {
++  if (mode != obcMode) {
++    cameraArmed = false;
++    if (mode == 3U) { digitalWrite(RELAY_CAMERA, HIGH); syncCameraLed(); }
++    contactKnown = false;
++    contactOpen = false;
++    contactTimed = false;
++    forcedBlackout = false;
++  }
++  obcMode = mode;
++  obcSeen = true;
++  lastObcActivityMs = now;
++}
++
++static void setContactWindow(bool open, uint32_t now, uint32_t duration) {
++  contactKnown = true;
++  contactOpen = open;
++  contactTimed = open && duration != 0U;
++  contactStartMs = now;
++  contactDurationMs = duration;
++}
++
++static void updateStationLed(uint32_t now) {
++  const bool fresh = obcSeen && now - lastObcActivityMs <= OBC_LINK_TIMEOUT_MS;
++  bool open = !forcedBlackout && (!contactKnown || contactOpen);
++  if (obcMode == 2U && contactTimed && now - contactStartMs >= contactDurationMs)
++    open = false;
++  digitalWrite(LED_STATION_GPIO,
++               stationConnected && canRunning && fresh && open ? HIGH : LOW);
++}
++
+ static void noteStationActivity() {
+   lastStationActivityMs = millis();
+   if (stationConnected) return;
+   stationConnected = true;
+-  digitalWrite(LED_STATION_GPIO, HIGH);
+   Serial.println("{\"type\":\"station_link\",\"connected\":true}");
+   startSound(SOUND_CONNECTED, sizeof(SOUND_CONNECTED) / sizeof(SOUND_CONNECTED[0]));
+ }
+@@ -482,7 +540,6 @@
+ static void pollStationConnection(uint32_t now) {
+   if (!stationConnected || (uint32_t)(now - lastStationActivityMs) <= STATION_TIMEOUT_MS) return;
+   stationConnected = false;
+-  digitalWrite(LED_STATION_GPIO, LOW);
+   Serial.println("{\"type\":\"station_link\",\"connected\":false,\"reason\":\"heartbeat_timeout\"}");
+   startSound(SOUND_DISCONNECTED, sizeof(SOUND_DISCONNECTED) / sizeof(SOUND_DISCONNECTED[0]));
+ }
+@@ -811,6 +868,9 @@
+       const uint8_t mode = (uint8_t)value;
+ 
+       const bool contact = ((value >> 8) & 1U) != 0;
++      const uint32_t now = millis();
++      noteObcActivity(mode, now);
++      if (!contact || !contactTimed) setContactWindow(contact, now, 0U);
+ 
+       const bool sdReady = ((value >> 16) & 1U) != 0;
+ 
+@@ -859,7 +919,21 @@
+   if (msg.extd || msg.rtr) return;
+ 
+   const uint8_t *d = msg.data;
+-
++  if(msg.data_length_code==8U && ((msg.identifier>=0x135U&&msg.identifier<=0x13aU)||
++      (msg.identifier==0x448U||msg.identifier==0x449U||msg.identifier==0x44bU||msg.identifier==0x44cU))){
++    if(msg.identifier==0x135U){
++      uint32_t boot=u32le(d),up=u32le(d+4);
++      if(obcBootKnown&&(boot!=obcBootId||(up<obcUptime&&!(obcUptime>0xf0000000U&&up<0x10000000U)))){
++        cameraArmed=false;digitalWrite(RELAY_CAMERA,HIGH);syncCameraLed();
++        Serial.println("{\"type\":\"obc_reset_relay_off\"}");
++      }
++      obcBootKnown=true;obcBootId=boot;obcUptime=up;
++    }
++    if(msg.identifier==0x136U){contactWindowMs=(uint32_t)d[6]*1000U;noteObcActivity(d[5],millis());}
++    char hex[17];bytesToHex(d,8,hex);
++    Serial.printf("{\"type\":\"test_frame\",\"can_id\":%u,\"hex\":\"%s\"}\n",(unsigned)msg.identifier,hex);
++    return;
++  }
+   switch (msg.identifier) {
+ 
+     case ID_HELLO:
+@@ -880,7 +954,8 @@
+ 
+       if (msg.data_length_code == 8U) {
+ 
+-        obcMode = d[1];
++        noteObcActivity(d[1], millis());
++        forcedBlackout = (d[6] & 0x08U) != 0U;
+         if (obcMode == 3U) {
+           cameraArmed = false;
+           digitalWrite(RELAY_CAMERA, HIGH);
+@@ -899,6 +974,14 @@
+ 
+     case ID_MISSION_TIME:
+       if (msg.data_length_code == 8U && d[0] == PROTOCOL_VERSION) {
++        const uint32_t now = millis();
++        if (obcMode == 2U) {
++          noteObcActivity(obcMode, now);
++          forcedBlackout = (d[1] & 4U) != 0U;
++          const uint32_t elapsed = (uint32_t)d[6] * 1000U;
++          const bool open = (d[1] & 1U) != 0U && elapsed < contactWindowMs;
++          setContactWindow(open, now, open ? contactWindowMs - elapsed : 0U);
++        }
+         Serial.printf("{\"type\":\"mission_time\",\"orbit_number\":%lu,\"orbit_second\":%u,\"contact\":%s,\"auto_photo_enabled\":%s,\"forced_blackout\":%s,\"camera_active\":%s,\"pending_photos\":%u}\n",
+                       (unsigned long)u32le(d + 2), (unsigned)d[6],
+                       (d[1] & 1U) ? "true" : "false", (d[1] & 2U) ? "true" : "false",
+@@ -980,7 +1063,9 @@
+ 
+       if (msg.data_length_code == 8U) {
+ 
+-        obcMode = d[0];
++        const uint32_t now = millis();
++        noteObcActivity(d[0], now);
++        if (!d[1] || !contactTimed) setContactWindow(d[1] != 0U, now, 0U);
+ 
+         Serial.printf("{\"type\":\"obc_status\",\"mode\":%u,\"mode_name\":\"%s\",\"contact\":%s,\"sd_ready\":%s,\"eeprom_ready\":%s,\"camera_state\":%u,\"imu_state\":%u,\"battery_sim_mv\":%u}\n",
+ 
+@@ -995,6 +1080,19 @@
+     case ID_EVENT:
+ 
+       if (msg.data_length_code == 8U) {
++        const uint32_t now = millis();
++        const uint8_t previousMode = obcMode;
++        if (d[0] == 1U) {
++          contactKnown = false;
++          contactTimed = false;
++          forcedBlackout = false;
++        }
++        if (d[0] == 1U || d[0] == 2U || d[0] == 3U || d[0] == 4U)
++          noteObcActivity(d[1], now);
++        if (d[0] == 3U || (d[0] == 2U && d[1] == 2U && previousMode != 2U))
++          setContactWindow(true, now, contactWindowMs);
++        else if (d[0] == 4U)
++          setContactWindow(false, now, 0U);
+ 
+         Serial.printf("{\"type\":\"mission_event\",\"code\":%u,\"name\":\"%s\",\"mode\":%u,\"value\":%lu}\n",
+ 
+@@ -1251,6 +1349,18 @@
+ 
+   if (strcmp(name, "get_photo") == 0) return 9;
+ 
++  if (strcmp(name, "test_duration") == 0) return 32;
++  if (strcmp(name, "test_orbit") == 0) return 33;
++  if (strcmp(name, "test_window") == 0) return 34;
++  if (strcmp(name, "test_period") == 0) return 35;
++  if (strcmp(name, "test_cadence") == 0) return 36;
++  if (strcmp(name, "test_drain") == 0) return 37;
++  if (strcmp(name, "test_start") == 0) return 38;
++  if (strcmp(name, "test_stop") == 0) return 39;
++  if (strcmp(name, "test_read") == 0) return 40;
++  if (strcmp(name, "test_select") == 0) return 41;
++  if (strcmp(name, "test_release") == 0) return 42;
++  if (strcmp(name, "test_host_ready") == 0) return 43;
+   return 0;
+ 
+ }
+@@ -1324,6 +1434,19 @@
+     noteStationActivity();
+     return;
+   }
++  if(strcmp(type,"test_ctl")==0||strcmp(type,"test_ack")==0){
++    char opText[20]={},valText[20]={};uint32_t op=0,val=0;
++    if(!jsonField(line,"op",opText,sizeof(opText))||!parseU32(opText,op)||!jsonField(line,"value",valText,sizeof(valText))||!parseU32(valText,val))return;
++    noteStationActivity();
++    if(strcmp(type,"test_ack")==0){
++      char photoText[20]={};uint32_t photoId=0;
++      if((op==0U||op==1U||op==3U||op==4U)&&val<=65535U&&jsonField(line,"photo",photoText,sizeof(photoText))&&parseU32(photoText,photoId)&&photoId&&photoId<=65535U){
++        uint8_t frame[8]={PROTOCOL_VERSION,(uint8_t)op,(uint8_t)val,(uint8_t)(val>>8),0,(uint8_t)photoId,(uint8_t)(photoId>>8),0};(void)sendCan(0x44aU,frame,8);
++      }
++    }
++    else if(op==0x28U||op==0x2bU||op==0x2cU){uint8_t frame[8]={PROTOCOL_VERSION,(uint8_t)op,0,0,0,0,0,0};put32(frame+4,val);(void)sendCan(ID_COMMAND,frame,8);}
++    return;
++  }
+   if (strcmp(type, "command") != 0 ||
+       !jsonField(line, "name", name, sizeof(name)) ||
+       !jsonField(line, "id", id, sizeof(id)) || !safeRequestId(id)) {
+@@ -1375,7 +1498,7 @@
+ 
+     }
+ 
+-  } else if (op == 3U || op == 8U || op == 6U || op == 9U) {
++  } else if (op == 3U || op == 8U || op == 6U || op == 9U || (op>=0x20U&&op<=0x2bU)) {
+ 
+     if (!hasValue || !parseU32(valueText, value)) {
+ 
+@@ -1487,30 +1610,48 @@
+ 
+ }
+ 
+-static void emitCanDiag(uint32_t now) {
+-
+-  if ((uint32_t)(now - lastDiagMs) < 10000UL || !canReady) return;
+-
+-  lastDiagMs = now;
+-
++// The driver remains installed during recovery. Never replay queued commands.
++static void serviceCan(uint32_t now) {
++  static uint32_t lastPoll = 0;
++  static uint32_t lastRecoveryAttempt = 0;
++  static int lastState = -1;
++  if (!canReady || (lastState != -1 && now - lastPoll < 100U)) return;
++  lastPoll = now;
+   twai_status_info_t s = {};
+-
+-  if (twai_get_status_info(&s) == ESP_OK) {
+-
+-    Serial.printf("{\"type\":\"can_diag\",\"state\":%d,\"rx_missed\":%lu,\"rx_overrun\":%lu,\"bus_errors\":%lu,\"tx_failed\":%lu}\n",
+-
++  if (twai_get_status_info(&s) != ESP_OK) { canRunning = false; return; }
++  canRunning = s.state == TWAI_STATE_RUNNING;
++  if (lastState != (int)s.state || now - lastDiagMs >= 10000UL) {
++    lastState = (int)s.state;
++    lastDiagMs = now;
++    Serial.printf("{\"type\":\"can_diag\",\"state\":%d,\"rx_missed\":%lu,\"rx_overrun\":%lu,\"bus_errors\":%lu,\"tx_failed\":%lu,\"tx_error_counter\":%lu,\"rx_error_counter\":%lu}\n",
+                   (int)s.state, (unsigned long)s.rx_missed_count,
+-
+                   (unsigned long)s.rx_overrun_count, (unsigned long)s.bus_error_count,
+-
+-                  (unsigned long)s.tx_failed_count);
+-
+-  }
+-
++                  (unsigned long)s.tx_failed_count, (unsigned long)s.tx_error_counter,
++                  (unsigned long)s.rx_error_counter);
++  }
++  if (s.state == TWAI_STATE_BUS_OFF && now - lastRecoveryAttempt >= 1000UL) {
++    cameraArmed = false;
++    digitalWrite(RELAY_CAMERA, HIGH);
++    syncCameraLed();
++    Serial.println("{\"type\":\"relay\",\"name\":\"camera\",\"on\":false,\"armed\":false,\"source\":\"can_bus_off\"}");
++    lastRecoveryAttempt = now;
++    for (unsigned i = 0; i < PENDING_COUNT; ++i) {
++      if (pending[i].used) {
++        emitResponse(pending[i].requestId, "error", "can_bus_off_result_unknown");
++        pending[i].used = false;
++      }
++    }
++    if (twai_initiate_recovery() == ESP_OK)
++      Serial.println("{\"type\":\"can_recovery\",\"stage\":\"recovering\"}");
++  } else if (s.state == TWAI_STATE_STOPPED && now - lastRecoveryAttempt >= 1000UL) {
++    lastRecoveryAttempt = now;
++    if (twai_start() == ESP_OK)
++      Serial.println("{\"type\":\"can_recovery\",\"stage\":\"running\"}");
++  }
+ }
+ 
+ static void emitCapabilities() {
+-  Serial.println("{\"type\":\"capabilities\",\"version\":2,\"board\":\"ESP32-WROOM-32\",\"firmware\":\"Mission-2.0-T08\",\"protocol\":\"SilesiaSat1-Mission-v2\",\"commands\":[\"ping\",\"get_status\",\"set_mode\",\"set_blackout\",\"take_photo\",\"dump_logs\",\"set_battery_mv\",\"set_auto_photo\",\"get_photo\",\"arm_camera\"]}");
++  Serial.println("{\"type\":\"capabilities\",\"version\":2,\"board\":\"ESP32-WROOM-32\",\"firmware\":\"Mission-2.1-autonomous-audit\",\"protocol\":\"SilesiaSat1-Mission-v2\",\"commands\":[\"ping\",\"get_status\",\"set_mode\",\"set_blackout\",\"take_photo\",\"dump_logs\",\"set_battery_mv\",\"set_auto_photo\",\"get_photo\",\"arm_camera\",\"test_duration\",\"test_orbit\",\"test_window\",\"test_period\",\"test_cadence\",\"test_drain\",\"test_start\",\"test_stop\",\"test_select\",\"test_release\"]}");
+ }
+ 
+ void setup() {
+@@ -1520,6 +1661,7 @@
+   digitalWrite(RELAY_OBC, LOW);
+ 
+   pinMode(RELAY_OBC, OUTPUT);
++
+ 
+   digitalWrite(RELAY_CAMERA, HIGH);
+ 
+@@ -1563,6 +1705,7 @@
+   }
+ 
+   canReady = true;
++  serviceCan(millis());
+ 
+   emitCapabilities();
+ 
+@@ -1605,7 +1748,8 @@
+   syncCameraLed();
+   updateBuzzer(now);
+ 
+-  emitCanDiag(now);
++  serviceCan(now);
++  updateStationLed(now);
+ 
+   delay(1);
+ 
+--- a/software/ground-station/frontend/app.js
++++ b/software/ground-station/frontend/app.js
+@@ -9,7 +9,7 @@
+   };
+   let latest = null, ws = null, toastTimer = null, reconnectTimer = null;
+   let activeFilter = 'all', showLogsAfter = 0, pendingCommandId = null, plottedHistory = {mcu: [], sd: []};
+-  let captureWorkflow = null, lastGalleryFile = null;
++  let captureWorkflow = null, captureResult = null;
+ 
+   const text = (id, value) => { const el = $(id); if (el) el.textContent = value == null ? '—' : String(value); };
+   const finite = value => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
+@@ -45,7 +45,7 @@
+   $('sidebarBackdrop').addEventListener('click',closeMobileNav);
+ 
+   async function loadPorts(){ const previous=$('portSelect').value; $('refreshPorts').disabled=true; try{const d=await request('/ports'); $('portSelect').replaceChildren(new Option('Wybierz port USB…','')); d.ports.forEach(p=>$('portSelect').add(new Option(`${p.device} · ${p.description}`,p.device))); if([...$('portSelect').options].some(o=>o.value===previous)) $('portSelect').value=previous; if(!$('portSelect').value&&d.ports.length===1)$('portSelect').value=d.ports[0].device; if(d.error)toast(d.error,true);}catch(e){toast(e.message,true);}finally{$('refreshPorts').disabled=false;}}
+-  async function connect(mode){const port=$('portSelect').value;if(mode==='serial'&&!port){toast('Wybierz port USB ESP32.',true);return;}try{await request('/connect','POST',{mode,port:mode==='serial'?port:null});captureWorkflow=null;toast(mode==='demo'?'Tryb demo: wszystkie wartości są oznaczoną symulacją.':'Połączono z '+port);$('connectionDrawer').hidden=true;}catch(e){toast(e.message,true);}}
++  async function connect(mode){const port=$('portSelect').value;if(mode==='serial'&&!port){toast('Wybierz port USB ESP32.',true);return;}try{await request('/connect','POST',{mode,port:mode==='serial'?port:null});captureWorkflow=null;captureResult=null;toast(mode==='demo'?'Tryb demo: wszystkie wartości są oznaczoną symulacją.':'Połączono z '+port);$('connectionDrawer').hidden=true;}catch(e){toast(e.message,true);}}
+   async function disconnect(){try{await request('/disconnect','POST');toast('Stacja została rozłączona.');}catch(e){toast(e.message,true);}}
+   $('connectionTrigger').addEventListener('click',()=>{$('connectionDrawer').hidden=!$('connectionDrawer').hidden;});
+   $('refreshPorts').addEventListener('click',loadPorts); $('connectBtn').addEventListener('click',()=>connect('serial')); $('demoBtn').addEventListener('click',()=>connect('demo')); $('disconnectBtn').addEventListener('click',disconnect);
+@@ -57,31 +57,59 @@
+   function commandExtra(button){const name=button.dataset.command, extra={};if(button.dataset.mode)extra.mode=button.dataset.mode;if(button.dataset.value!==undefined)extra.value=Number(button.dataset.value);if(name==='get_photo'){const v=Number($('photoId').value);if(!Number.isInteger(v)||v<1||v>65535)throw new Error('ID zdjęcia musi należeć do zakresu 1–65535.');extra.value=v;}if(name==='set_battery_mv'){const v=Number($('batteryMv').value);if(!Number.isInteger(v)||v<2500||v>4500)throw new Error('Wartość symulowana: 2500–4500 mV.');extra.value=v;}return extra;}
+   document.querySelectorAll('[data-command]').forEach(button=>button.addEventListener('click',async()=>{try{const extra=commandExtra(button),name=button.dataset.command;if(name==='set_blackout'&&extra.value===1&&!confirm('Włączyć symulowany blackout downlinku?'))return;if(name==='set_battery_mv'&&extra.value<3300&&!confirm('Ta wartość może przełączyć OBC w SAFE. Kontynuować?'))return;await doCommand(name,extra);}catch(e){toast(e.message,true);}}));
+ 
++  function finishCapture(message, error=false){
++    captureWorkflow=null;captureResult=message;text('captureNotice',message);if(error)toast(message,true);
++  }
++  async function sendCapture(w){
++    w.phase='sending';w.since=Number(latest?.time||w.since);w.deadline=Date.now()+15000;
++    try{const id=await doCommand('take_photo',{},true);if(captureWorkflow!==w)return;
++      w.phase='take';w.takeId=id;text('captureNotice','Polecenie przekazane do OBC. Oczekiwanie na potwierdzenie…');
++    }catch(e){if(captureWorkflow===w)finishCapture('Nie wysłano zdjęcia: '+e.message,true);}
++  }
+   async function capturePhoto(){
+     if(!latest?.link?.connected)return toast('Najpierw połącz stację.',true);
+     const mode=Number(latest.mission?.mode??latest.heartbeat?.mode);
+     if(mode===3)return toast('W trybie SAFE wykonywanie zdjęć jest zablokowane przez firmware.',true);
+     if(latest.mission?.sd_ready!==true)return toast('microSD nie jest gotowa — firmware odrzuci zdjęcie.',true);
+     if(captureWorkflow)return toast('Operacja zdjęcia już trwa.',true);
++    captureResult=null;
++    const w={mode,phase:'arming_send',since:Number(latest.time),deadline:Date.now()+15000,lastComplete:latest.photo?.last_complete};
++    captureWorkflow=w;$('captureBtn').disabled=true;
++    // AUTONOMOUS has automatic permission. BENCH always requires a fresh explicit ACK.
++    if(mode===2){await sendCapture(w);return;}
+     try{
+-      if(latest.relay?.armed===true){const id=await doCommand('take_photo',{},true);captureWorkflow={phase:'take',takeId:id};text('captureNotice','Polecenie przekazane do OBC. Oczekiwanie na potwierdzenie…');}
+-      else {const id=await doCommand('arm_camera',{value:1},true);captureWorkflow={phase:'arming',armId:id};text('captureNotice','Bezpieczne uzbrajanie przekaźnika…');}
+-    }catch(_){captureWorkflow=null;}
++      text('captureNotice','Bezpieczne uzbrajanie przekaźnika…');
++      const id=await doCommand('arm_camera',{value:1},true);if(captureWorkflow!==w)return;
++      w.phase='arming';w.armId=id;
++    }catch(e){if(captureWorkflow===w)finishCapture('Nie wysłano uzbrojenia: '+e.message,true);}
+   }
+   $('captureBtn').addEventListener('click',capturePhoto);
+ 
+-  function handleWorkflow(responses){
+-    if(!captureWorkflow)return;
+-    if(captureWorkflow.phase==='arming'){
+-      const r=responses.find(x=>x.id===captureWorkflow.armId);if(!r)return;
+-      if(r.status!=='ok'){text('captureNotice','Uzbrajanie odrzucone: '+(r.message||r.status));captureWorkflow=null;return;}
+-      captureWorkflow.phase='starting';text('captureNotice','Przekaźnik uzbrojony. Uruchamianie zdjęcia…');
+-      doCommand('take_photo',{},true).then(id=>{if(captureWorkflow){captureWorkflow={phase:'take',takeId:id};}}).catch(()=>captureWorkflow=null);
+-    } else if(captureWorkflow.phase==='take'){
+-      const r=responses.find(x=>x.id===captureWorkflow.takeId);if(!r)return;
+-      if(r.status==='ok'){captureWorkflow.phase='capturing';text('captureNotice','OBC rozpoczął sekwencję kamery.');}
+-      else {text('captureNotice','Zdjęcie odrzucone: '+(r.message||r.status));captureWorkflow=null;}
++  function handleWorkflow(s){
++    const w=captureWorkflow;if(!w)return;
++    if(!s.link.connected||Number(s.mission?.mode??s.heartbeat?.mode)!==w.mode){finishCapture('Operacja przerwana: zmiana trybu lub rozłączenie.',true);return;}
++    if(Date.now()>w.deadline){finishCapture('Brak potwierdzenia zakończenia operacji (timeout). Sprawdź diagnostykę przed ponowieniem.',true);return;}
++    const responses=s.responses||[];
++    if(w.phase==='arming'){
++      const r=responses.find(x=>x.id===w.armId);if(!r)return;
++      if(r.status!=='ok'||r.message!=='CAMERA_ARMED'){finishCapture('Uzbrajanie odrzucone: '+(r.message||r.status),true);return;}
++      text('captureNotice','Przekaźnik uzbrojony. Uruchamianie zdjęcia…');sendCapture(w);return;
+     }
++    if(!['take','capturing'].includes(w.phase))return;
++    const r=responses.find(x=>x.id===w.takeId);
++    if(r&&r.status!=='ok'){finishCapture('Zdjęcie odrzucone: '+(r.message||r.status),true);return;}
++    // Ignore stale events from previous operations; PHOTO_ERROR may arrive without stage 14.
++    const err=(s.events||[]).find(e=>Number(e.code)===6&&Date.parse(e.time)>=w.since&&Number(e.mode)===w.mode);
++    const cam=s.camera||{},p=s.photo||{};
++    if(err||(Number(cam.stage_code)===14&&Number(cam.time)*1000>=w.since)){
++      const relay=s.relay||{};
++      const denied=Number(relay.status)===2&&Number(relay.time)*1000>=w.since;
++      finishCapture(denied?'OBC: przekaźnik odrzucił zasilenie kamery (status 2).':`Błąd zdjęcia: ${err?'PHOTO_ERROR '+err.value:(cam.reason||'nieznany')}`,true);return;
++    }
++    if(r&&r.status==='ok'&&w.phase==='take'){
++      w.phase='capturing';w.deadline=Date.now()+120000;text('captureNotice','OBC rozpoczął sekwencję kamery.');
++    }
++    if(w.phase==='capturing'&&p.last_complete&&p.last_complete!==w.lastComplete&&Number(p.last_complete)*1000>=w.since){finishCapture('Zdjęcie odebrane i zapisane w galerii lokalnej.');}
+   }
+ 
+   function setTag(id,label,type=''){const el=$(id);if(!el)return;el.textContent=label;el.className='state-tag'+(type?' '+type:'');}
+@@ -105,7 +133,7 @@
+     text('heroMode',name);$('heroModeDot').className='status-dot '+(mode===3?'danger':mode?'good':'');
+     const descriptions={1:'Tryb stanowiskowy. Operator ma dostęp do ręcznego sterowania i wykonywania zdjęć.',2:'OBC samodzielnie realizuje harmonogram 90-sekundowej orbity i okien łączności.',3:`Tryb bezpieczny. ${m.safe_reason||'Przyczyna nie została odebrana w tej sesji.'}`};
+     text('modeDescription',descriptions[mode]||'Połącz stację, aby odczytać stan komputera pokładowego.');
+-    const orbitContact=s.orbit?.available?s.orbit.predicted_contact:m.contact;text('missionContact',boolLabel(orbitContact,'DOSTĘPNY','POZA OKNEM'));text('contactFoot',s.orbit?.link_state==='simulated_blackout'?'pozycja przewidywana':m.blackout?'blackout wymuszony':'stan zsynchronizowany z OBC');
++    const orbitContact=s.orbit?.link_state==='can_failure'?null:s.orbit?.available?s.orbit.predicted_contact:m.contact;text('missionContact',boolLabel(orbitContact,'DOSTĘPNY','POZA OKNEM'));text('contactFoot',s.orbit?.predicted?'pozycja przewidywana':m.blackout?'blackout wymuszony':'stan zsynchronizowany z OBC');
+     text('mcuValue',fmt(s.temperatures.mcu.value,1));text('missionBattery',finite(m.battery_sim_mv)?`${m.battery_sim_mv} mV`:'—');text('uptimeValue',duration(s.heartbeat.uptime_s));text('heartbeatFoot',s.heartbeat.seq==null?'heartbeat':'SEQ '+s.heartbeat.seq);
+     let current='Oczekiwanie na dane',next='—',nextTime='',reason='Stan wynika wyłącznie z danych OBC i konfiguracji firmware.';
+     const camActive=Number(s.camera?.stage_code)>0&&![13,14].includes(Number(s.camera?.stage_code));
+@@ -115,17 +143,19 @@
+     else if(mode===3){current='Ochrona podsystemów';next='Diagnostyka i decyzja operatora';reason=m.safe_reason||'Firmware nie przekazuje trwałej przyczyny SAFE w statusie.';}
+     text('currentOperation',current);text('nextOperation',next);text('nextOperationTime',nextTime);text('operationReason',reason);
+     const connected=s.link.connected,hb=fresh(s.heartbeat.time),imu=fresh(s.imu_status.time,9)&&Number(s.imu_status.state)===1;
+-    const states=[['healthObc',connected&&hb,'AKTYWNY'],['healthCan',connected&&s.counters.hello>0,'AKTYWNY'],['healthImu',imu,'GOTOWY'],['healthSd',m.sd_ready===true,'GOTOWA'],['healthEeprom',m.eeprom_ready===true,'GOTOWA'],['healthCamera',m.camera_state===0,'GOTOWA']];
+-    let good=0;states.forEach(([id,ok,label])=>{if(ok)good++;setTag(id,!connected?'OFFLINE':ok?label:(id==='healthSd'&&m.sd_ready===false?'NIEDOSTĘPNA':'UWAGA'),ok?'good':connected?'warn':'');});text('systemScore',connected?`${good}/6 OK`:'—');
++    const states=[['healthObc',connected&&hb,'AKTYWNY'],['healthCan',connected&&Number(s.can_diag?.state)===1,'AKTYWNY'],['healthImu',imu,'GOTOWY'],['healthSd',m.sd_ready===true,'GOTOWA'],['healthEeprom',m.eeprom_ready===true,'GOTOWA'],['healthCamera',m.camera_state===0,'GOTOWA']];
++    let good=0;states.forEach(([id,ok,label])=>{if(ok)good++;setTag(id,!connected?'OFFLINE':ok?label:(id==='healthCan'?(s.can_diag?.state==null?'OCZEKIWANIE':Number(s.can_diag.state)===3?'RECOVERY':Number(s.can_diag.state)===2?'BUS-OFF':'STOPPED'):id==='healthSd'&&m.sd_ready===false?'NIEDOSTĘPNA':'UWAGA'),ok?'good':connected?'warn':'');});text('systemScore',connected?`${good}/6 OK`:'—');
+     renderAlerts(s);renderEvents(s);
+   }
+-  function renderAlerts(s){const m=s.mission||{},items=[];if(!s.link.connected)items.push(['warn','USB rozłączone','Połącz ESP32, aby obserwować system.']);else{if(s.orbit?.link_state==='can_failure')items.push(['danger','Awaria CAN','Gateway USB działa, ale magistrala CAN nie jest w stanie RUNNING.']);else if(s.orbit?.link_state==='stale_telemetry')items.push(['warn','Brak aktualnej telemetrii','USB działa, ale nie odebrano aktualnych danych OBC.']);else if(s.orbit?.link_state==='simulated_blackout')items.push(['warn','Symulowany brak łączności','Pozycja i liczniki są przewidywane lokalnie.']);if(Number(m.mode)===3)items.push(['danger','Tryb SAFE',m.safe_reason||'Przyczyna nieznana po ponownym połączeniu.']);if(m.sd_ready===false)items.push(['warn','microSD niedostępna','Zdjęcia i log CSV OBC są zablokowane.']);if(m.eeprom_ready===false)items.push(['danger','EEPROM niedostępny','Dziennik zdarzeń OBC nie działa.']);if(finite(m.battery_sim_mv)&&m.battery_sim_mv<3300)items.push(['danger','Niska wartość symulowana',`${m.battery_sim_mv} mV · próg SAFE 3300 mV`]);if(s.photo?.error)items.push(['danger','Błąd transferu JPEG',s.photo.error]);if(s.camera?.error)items.push(['danger','Błąd kamery',s.camera.error]);if(!items.length)items.push(['good','System bez aktywnych alertów','Wszystkie obserwowane stany są prawidłowe.']);}const box=$('alertsList');box.replaceChildren();items.slice(0,4).forEach(([type,title,desc])=>{const el=document.createElement('div');el.className='alert-row '+type;el.innerHTML='<i></i><div><strong></strong><span></span></div><time>TERAZ</time>';el.querySelector('strong').textContent=title;el.querySelector('span').textContent=desc;box.append(el);});const danger=items.find(x=>x[0]==='danger');$('globalAlert').hidden=!danger;if(danger){text('globalAlertTitle',danger[1]);text('globalAlertText',danger[2]);}}
++  const cameraHelp={1:'Sprawdź uzbrojenie kamery i tryb BENCH/SAFE.',2:'Sprawdź CAN, zasilanie gatewaya i terminację.',3:'Sprawdź TX STM32, poziomy 3,3 V i wspólną masę.',4:'Sprawdź RX STM32, flagi UART oraz zasilanie ESP32-S3.',5:'Sprawdź rozruch ESP32-S3 i obsługę przerwań UART.',6:'Sprawdź zasilanie kamery oraz odpowiedź PONG/SNAP.',7:'Sprawdź log ESP32-S3 oraz taśmę FPC kamery.',8:'Sprawdź zgodność protokołu UART i komunikaty rozruchowe.',9:'Sprawdź rozdzielczość i limit rozmiaru JPEG.',10:'Sprawdź montowanie microSD, wolne miejsce i pliki.',11:'Sprawdź nagłówki DATA oraz zgodność protokołu UART.',12:'Sprawdź utratę lub powtórzenie bloków UART.',13:'Sprawdź długość bloków i ustawienia UART.',14:'Sprawdź integralność UART i zasilanie.',15:'Sprawdź kartę microSD, styki, zasilanie i wolne miejsce.',16:'Sprawdź brakujące bloki i komunikat END.',17:'Sprawdź integralność całego JPEG i CRC UART.',18:'Sprawdź zapis i synchronizację microSD.',19:'Operacja przerwana; sprawdź tryb SAFE lub zmianę stanu.',20:'Nie potwierdzono wyłączenia kamery. Sprawdź CAN i przekaźnik przed kolejną próbą.',21:'Nie udało się wysłać żądania zasilania; sprawdź CAN.'};
++  function renderAlerts(s){const m=s.mission||{},items=[];if(!s.link.connected)items.push(['warn','USB rozłączone','Połącz ESP32, aby obserwować system.']);else{if(s.orbit?.link_state==='waiting_telemetry')items.push(['warn','Oczekiwanie na OBC','USB otwarte; oczekiwanie na pierwsze ramki OBC.']);else if(s.orbit?.link_state==='can_failure')items.push(['danger','Awaria CAN','Gateway USB działa, ale magistrala CAN nie jest w stanie RUNNING.']);else if(s.orbit?.link_state==='stale_telemetry')items.push(['warn','Brak aktualnej telemetrii','USB działa, ale nie odebrano aktualnych danych OBC.']);else if(s.orbit?.link_state==='simulated_blackout')items.push(['warn','Symulowany brak łączności','Pozycja i liczniki są przewidywane lokalnie.']);if(Number(m.mode)===3)items.push(['danger','Tryb SAFE',m.safe_reason||'Przyczyna nieznana po ponownym połączeniu.']);if(m.sd_ready===false)items.push(['warn','microSD niedostępna','Zdjęcia i log CSV OBC są zablokowane.']);if(m.eeprom_ready===false)items.push(['danger','EEPROM niedostępny','Dziennik zdarzeń OBC nie działa.']);if(finite(m.battery_sim_mv)&&m.battery_sim_mv<3300)items.push(['danger','Niska wartość symulowana',`${m.battery_sim_mv} mV · próg SAFE 3300 mV`]);if(s.photo?.error)items.push(['danger','Błąd transferu JPEG',s.photo.error]);if(s.camera?.error)items.push(['danger','Błąd kamery',s.camera.error+' — '+(cameraHelp[Number(s.camera.error_reason_code)]||'Sprawdź dziennik diagnostyczny kamery.')]);if(!items.length)items.push(['good','System bez aktywnych alertów','Wszystkie obserwowane stany są prawidłowe.']);}const box=$('alertsList');box.replaceChildren();items.slice(0,4).forEach(([type,title,desc])=>{const el=document.createElement('div');el.className='alert-row '+type;el.innerHTML='<i></i><div><strong></strong><span></span></div><time>TERAZ</time>';el.querySelector('strong').textContent=title;el.querySelector('span').textContent=desc;box.append(el);});const danger=items.find(x=>x[0]==='danger');$('globalAlert').hidden=!danger;if(danger){text('globalAlertTitle',danger[1]);text('globalAlertText',danger[2]);}}
+   function renderEvents(s){const box=$('missionEvents');box.replaceChildren();const events=(s.events||[]).slice(-5).reverse();if(!events.length){box.innerHTML='<div class="empty-state">Brak odebranych zdarzeń OBC.</div>';return;}events.forEach(e=>{const el=document.createElement('div');el.className='event-row';const t=(e.time||'').slice(11,19)||'--:--:--';el.innerHTML='<time></time><span></span><b></b>';el.querySelector('time').textContent=t;el.querySelector('span').textContent=(e.name||`EVENT ${e.code}`).replaceAll('_',' ');el.querySelector('b').textContent=e.value??'—';box.append(el);});}
+ 
+   function renderOrbit(s){const o=s.orbit||{},c=s.firmware_config||{},m=s.mission||{};text('orbitDuration',c.orbit_ms?`${c.orbit_ms/1000} s`:'—');text('configSource',c.source_live?'obc_config.h (odczytany)':'wartości awaryjne');text('configTiming',c.orbit_ms?`${c.contact_window_ms/1000} s / ${c.orbit_ms/1000} s`:'—');text('configPhoto',c.photo_at_ms!=null?`45. sekunda każdej orbity`:'—');
+-    const available=!!o.available,state=o.link_state||'usb_disconnected',tag={live:['ZSYNCHRONIZOWANA','good'],simulated_blackout:['PRZEWIDYWANA','warn'],can_failure:['AWARIA CAN','danger'],stale_telemetry:['TELEMETRIA NIEAKTUALNA','warn'],usb_disconnected:['USB ROZŁĄCZONE','danger']}[state]||['BRAK DANYCH','warn'];setTag('orbitLiveTag',tag[0],tag[1]);const notice=$('orbitLinkNotice');notice.textContent=o.message||'Oczekiwanie na synchronizację czasu misji z OBC';notice.className='orbit-link-notice '+state;text('orbitNumber',available?`#${o.orbit_number}`:'—');text('orbitElapsed',available?`${o.orbit_second} / ${c.orbit_ms/1000} s`:'—');text('orbitPercent',available?`${Math.round(o.progress*100)}%`:'—');
++    const available=!!o.available,state=o.link_state||'usb_disconnected',tag={live:o.predicted?['SZACOWANA','warn']:['ZSYNCHRONIZOWANA','good'],waiting_telemetry:['OCZEKIWANIE','warn'],simulated_blackout:['PRZEWIDYWANA','warn'],can_failure:['AWARIA CAN','danger'],stale_telemetry:['TELEMETRIA NIEAKTUALNA','warn'],usb_disconnected:['USB ROZŁĄCZONE','danger']}[state]||['BRAK DANYCH','warn'];setTag('orbitLiveTag',tag[0],tag[1]);const notice=$('orbitLinkNotice');notice.textContent=o.message||'Oczekiwanie na synchronizację czasu misji z OBC';notice.className='orbit-link-notice '+state;text('orbitNumber',available?(o.number_known?`#${o.orbit_number}`:`~${o.orbit_number} (od synchronizacji)`):'—');text('orbitElapsed',available?`${o.orbit_second} / ${c.orbit_ms/1000} s`:'—');text('orbitPercent',available?`${Math.round(o.progress*100)}%`:'—');
+     const sat=$('satellite');if(available){const a=o.progress*Math.PI*2-Math.PI/2-.2;const x=50+33*Math.cos(a),y=50+26*Math.sin(a);sat.style.left=x+'%';sat.style.top=y+'%';sat.style.opacity='1';}else sat.style.opacity='.25';
+     const inContact=o.predicted_contact===true;if(Number(m.mode)!==2){text('contactCountdownTitle','Orbita nie steruje trybem '+({1:'BENCH',3:'SAFE'}[Number(m.mode)]||'—'));text('contactCountdown','—');$('contactProgress').style.width='0';}
++    else if(m.blackout){text('contactCountdownTitle','Blackout wymuszony');text('contactCountdown','—');$('contactProgress').style.width='0';}
+     else if(!available){text('contactCountdownTitle',inContact?'Okno komunikacyjne aktywne':'Poza oknem komunikacyjnym');text('contactCountdown','—');$('contactProgress').style.width='0';}
+     else if(inContact){text('contactCountdownTitle','Do końca okna');text('contactCountdown',countdown(o.contact_remaining_ms));$('contactProgress').style.width=Math.max(0,Number(o.contact_remaining_ms)/c.contact_window_ms*100)+'%';}
+     else{text('contactCountdownTitle','Do następnego kontaktu');text('contactCountdown',countdown(o.next_contact_ms));$('contactProgress').style.width=Math.max(0,100-Number(o.next_contact_ms)/(c.orbit_ms-c.contact_window_ms)*100)+'%';}
+@@ -134,38 +164,39 @@
+     else if(auto===false){text('photoCountdownTitle','Autozdjęcia wyłączone');text('photoCountdown','OFF');}
+     else{text('photoCountdownTitle','Stan automatyki nieznany');text('photoCountdown',o.next_photo_ms!=null?countdown(o.next_photo_ms):'—');}
+     $('photoCountdownProgress').style.width=o.next_photo_ms!=null&&c.orbit_ms?Math.max(0,100-o.next_photo_ms/c.orbit_ms*100)+'%':'0';text('photoCountdownHelp',auto===true?'AUTONOMOUS aktywuje zdjęcie automatycznie; nie wymaga osobnej komendy.':'Oczekiwanie na potwierdzenie automatyki OBC.');
+-    let title='Oczekiwanie na tryb AUTONOMOUS',reason='W BENCH orbita nie steruje działaniem systemu.';if(Number(m.mode)===2){if(!available){title='Brak synchronizacji czasu misji';reason='Po odzyskaniu okna OBC wyśle numer orbity i jej bieżącą sekundę.';}else if(inContact){title='Trwa okno komunikacyjne';reason='Pozycja została zsynchronizowana ramką czasu misji OBC.';}else{title='OBC pracuje poza kontaktem';reason='Pozycja jest przewidywana lokalnie. Zdjęcie nie zostanie uznane za wykonane bez potwierdzenia OBC.';}}else if(Number(m.mode)===3){title='Tryb SAFE ma priorytet';reason=m.safe_reason||'OBC wstrzymuje kamerę i IMU.';}text('orbitReasonTitle',title);text('orbitReason',reason);renderSchedule(s);
+-  }
+-  function renderSchedule(s){const c=s.firmware_config||{},o=s.orbit||{},box=$('scheduleTimeline'),orbit=Number(o.orbit_number),op=(s.operations||[]).find(x=>Number(x.orbit_number)===orbit),names={scheduled:'zaplanowana',in_progress:'w trakcie',pending_transmission:'oczekująca na transmisję',completed:'wykonana i dostarczona',error:'zakończona błędem'},status=op?names[op.status]||op.status:(o.orbit_second>=45?'zaplanowana · oczekuje na potwierdzenie OBC':'zaplanowana');box.replaceChildren();const rail=document.createElement('div');rail.className='timeline-rail';rail.innerHTML='<i class="contact-window"></i><i class="blackout-window"></i><i class="timeline-now"></i>';rail.querySelector('.timeline-now').style.left=((o.progress||0)*100)+'%';box.append(rail);[[0,'Kontakt','okno otwarte','contact'],[20,'Blackout','telemetria wyciszona','blackout'],[45,'Zdjęcie',status,op?.status||'scheduled'],[90,'Nowa orbita','wysyłka kolejki','contact']].forEach(([sec,title,desc,kind])=>{const el=document.createElement('div');el.className='timeline-event '+kind+(sec===0?' edge-start':sec===90?' edge-end':'');el.style.left=(sec/90*100)+'%';el.innerHTML='<b></b><time></time><strong></strong><span></span>';el.querySelector('time').textContent=sec+' s';el.querySelector('strong').textContent=title;el.querySelector('span').textContent=desc;box.append(el);});}
++    let title='Oczekiwanie na tryb AUTONOMOUS',reason='W BENCH orbita nie steruje działaniem systemu.';if(Number(m.mode)===2){if(!available){title='Brak synchronizacji czasu misji';reason='Oczekiwanie na zmianę trybu, zdarzenie CONTACT_OPEN lub ramkę czasu misji 0x132.';}else if(inContact){title='Trwa okno komunikacyjne';reason=o.predicted?'Faza szacowana lokalnie od ostatniego zdarzenia lub ramki czasu OBC.':'Pozycja została zsynchronizowana ramką czasu misji OBC.';}else{title='OBC pracuje poza kontaktem';reason='Pozycja jest przewidywana lokalnie. Zdjęcie nie zostanie uznane za wykonane bez potwierdzenia OBC.';}}else if(Number(m.mode)===3){title='Tryb SAFE ma priorytet';reason=m.safe_reason||'OBC wstrzymuje kamerę i IMU.';}text('orbitReasonTitle',title);text('orbitReason',reason);renderSchedule(s);
++  }
++  function renderSchedule(s){const c=s.firmware_config||{},o=s.orbit||{},box=$('scheduleTimeline'),orbit=Number(o.orbit_number),op=o.number_known?(s.operations||[]).find(x=>Number(x.orbit_number)===orbit):null,names={scheduled:'zaplanowana',in_progress:'w trakcie',pending_transmission:'oczekująca na transmisję',completed:'wykonana i dostarczona',error:'zakończona błędem'},status=op?names[op.status]||op.status:(o.orbit_second>=45?'zaplanowana · oczekuje na potwierdzenie OBC':'zaplanowana');box.replaceChildren();const rail=document.createElement('div');rail.className='timeline-rail';rail.innerHTML='<i class="contact-window"></i><i class="blackout-window"></i><i class="timeline-now"></i>';rail.querySelector('.timeline-now').style.left=((o.progress||0)*100)+'%';box.append(rail);[[0,'Kontakt','okno otwarte','contact'],[20,'Blackout','telemetria wyciszona','blackout'],[45,'Zdjęcie',status,op?.status||'scheduled'],[90,'Nowa orbita','wysyłka kolejki','contact']].forEach(([sec,title,desc,kind])=>{const el=document.createElement('div');el.className='timeline-event '+kind+(sec===0?' edge-start':sec===90?' edge-end':'');el.style.left=(sec/90*100)+'%';el.innerHTML='<b></b><time></time><strong></strong><span></span>';el.querySelector('time').textContent=sec+' s';el.querySelector('strong').textContent=title;el.querySelector('span').textContent=desc;box.append(el);});}
+ 
+   const cameraStageMap={0:['Kamera bezczynna','OFF',-1],1:['Żądanie zdjęcia','START',0],2:['Włączenie zasilania','ZASILANIE',0],3:['Potwierdzenie przekaźnika','ZASILANIE',0],4:['Rozruch ESP32-S3','ROZRUCH',1],5:['Test łącza UART','ROZRUCH',1],6:['Kamera gotowa','ROZRUCH',1],7:['Fotografowanie','ZDJĘCIE',2],8:['Odebrano nagłówek JPEG','ZDJĘCIE',2],9:['Otwarto plik microSD','ZAPIS',3],10:['Zapis danych JPEG','ZAPIS',3],11:['Synchronizacja microSD','ZAPIS',3],12:['Wyłączanie kamery','ZAPIS',3],13:['Zdjęcie zapisane','GOTOWE',5],14:['Błąd sekwencji kamery','BŁĄD',-2]};
+   function renderCamera(s){const cam=s.camera||{},p=s.photo||{},code=Number(cam.stage_code||0),map=cameraStageMap[code]||['Nieznany etap','—',-1];text('cameraStageTitle',map[0]);setTag('cameraStageTag',map[1],code===14?'danger':code===13?'good':code?'info':'');const steps=[...document.querySelectorAll('#captureSteps [data-step]')];steps.forEach((el,i)=>{el.classList.toggle('complete',map[2]>=0&&i<map[2]);el.classList.toggle('active',i===map[2]);});
+     if(p.active){steps.forEach((el,i)=>{if(i<4)el.classList.add('complete');if(i===4)el.classList.add('active');});}
+     if(p.last_file&&code===13&&!p.active){steps.forEach(el=>el.classList.add('complete'));}
+     const pct=p.active&&p.size?Math.min(100,Math.floor(p.received/p.size*100)):p.last_file?100:0;text('photoPercent',pct+'%');$('photoProgressBar').style.width=pct+'%';text('photoProgress',p.active?`JPEG #${p.photo_id} · ${bytes(p.received)} / ${bytes(p.size)}`:p.error?p.error:p.last_file?'Transfer zakończony poprawnie':'Brak aktywnego transferu');
+-    if(code===14){text('captureNotice',`Błąd: ${cam.reason||'nieznany'} (kod ${cam.reason_code??'—'})`);captureWorkflow=null;}if(code===13){text('captureNotice','Zdjęcie zapisane na microSD. OBC automatycznie kolejkuje transfer CAN.');}
++    if(!captureWorkflow&&!captureResult&&code===14){text('captureNotice',`Błąd: ${cam.reason||'nieznany'} (kod ${cam.reason_code??'—'})`);}if(!captureResult&&code===13&&captureWorkflow?.phase==='capturing'&&Number(cam.time)*1000>=captureWorkflow.since){text('captureNotice','Zdjęcie zapisane na microSD. OBC automatycznie kolejkuje transfer CAN.');}
+     if(p.last_file){const url='/api/photos/'+encodeURIComponent(p.last_file);$('photoImage').hidden=false;$('photoEmpty').hidden=true;if($('photoImage').dataset.file!==p.last_file){$('photoImage').src=url+'?t='+(p.last_complete||'');$('photoImage').dataset.file=p.last_file;loadGallery();}$('photoDownload').hidden=false;$('photoDownload').href=url;$('photoDownload').download=p.last_file;}else{$('photoImage').hidden=true;$('photoEmpty').hidden=false;$('photoDownload').hidden=true;}
+     const stats=p.last_stats||{};text('photoSize',bytes(stats.size||(p.active?p.size:null)));text('photoCaptureTime',finite(cam.elapsed_s)?`≈ ${fmt(cam.elapsed_s,1)} s`:'—');text('photoTransferTime',finite(stats.transfer_s)?`${fmt(stats.transfer_s,1)} s`:'—');text('photoRate',finite(stats.rate_bps)?`${fmt(stats.rate_bps/1024,1)} kB/s`:'—');text('captureAvailability',Number(s.mission?.mode)===3?'SAFE blokuje nowe zdjęcia.':s.mission?.sd_ready===false?'microSD nie jest gotowa — zdjęcie jest zablokowane.':'System automatycznie uzbroi bezpieczny przekaźnik, jeżeli będzie to konieczne.');
+-    if(!captureWorkflow&&code===0&&!p.active){text('captureNotice',!s.link.connected?'Połącz stację, aby rozpocząć.':Number(s.mission?.mode)===3?'Nowe zdjęcia są niedostępne w SAFE.':s.mission?.sd_ready!==true?'Wymagana jest gotowa karta microSD.':'Kamera gotowa do rozpoczęcia operacji.');}
+-    if(p.last_file&&lastGalleryFile!==p.last_file){lastGalleryFile=p.last_file;if(captureWorkflow){captureWorkflow=null;text('captureNotice','Zdjęcie odebrane i zapisane w galerii lokalnej.');}}
++    if(!captureWorkflow&&!captureResult&&code===0&&!p.active){text('captureNotice',!s.link.connected?'Połącz stację, aby rozpocząć.':Number(s.mission?.mode)===3?'Nowe zdjęcia są niedostępne w SAFE.':s.mission?.sd_ready!==true?'Wymagana jest gotowa karta microSD.':'Kamera gotowa do rozpoczęcia operacji.');}
++    if(!captureWorkflow&&captureResult)text('captureNotice',captureResult);
+   }
+   async function loadGallery(){try{const d=await request('/photos');const box=$('gallery');box.replaceChildren();if(!d.photos.length){box.innerHTML='<div class="empty-state">Brak zapisanych plików JPEG.</div>';return;}d.photos.forEach(p=>{const el=document.createElement('article');el.className='gallery-card';const img=document.createElement('img');img.src=p.url;img.alt=`Zdjęcie #${p.photo_id}`;img.loading='lazy';const meta=document.createElement('div'),strong=document.createElement('strong'),span=document.createElement('span'),perf=document.createElement('span'),a=document.createElement('a');strong.textContent=`JPEG #${p.photo_id}`;span.textContent=`${bytes(p.size)} · ${new Date(p.created_at).toLocaleString('pl-PL')}`;perf.textContent=finite(p.transfer_s)&&finite(p.rate_bps)?`${fmt(p.transfer_s,2)} s · ${fmt(p.rate_bps/1024,2)} KiB/s`:'brak metryki transferu';perf.className='gallery-performance';a.href=p.url;a.download=p.filename;a.textContent='Pobierz plik';meta.append(strong,span,perf,a);el.append(img,meta);box.append(el);});}catch(e){toast('Galeria: '+e.message,true);}}
+   $('refreshGallery').addEventListener('click',loadGallery);
+ 
+-  function renderTelemetry(s){const m=s.mission||{},counts=s.packet_counts||{};text('teleMcu',fmt(s.temperatures.mcu.value,1));text('teleSd',fmt(s.temperatures.sd.value,1));text('teleBattery',finite(m.battery_sim_mv)?m.battery_sim_mv:'—');text('mcuAdc',s.temperatures.mcu.adc!=null?'ADC '+s.temperatures.mcu.adc:'ADC —');text('sdAdc',s.temperatures.sd.adc!=null?'ADC '+s.temperatures.sd.adc:'ADC —');text('packetCount',Object.values(counts).reduce((a,b)=>a+Number(b||0),0));text('packetKinds',Object.keys(counts).length+' typów');renderAxes('acc',s.imu.acc,2);renderAxes('gyro',s.imu.gyro,250);setTag('imuStateTag',Number(s.imu_status.state)===1?'WHO_AM_I OK':'STATUS '+(s.imu_status.state??'—'),Number(s.imu_status.state)===1?'good':'warn');text('teleSdState',boolLabel(m.sd_ready,'GOTOWA','NIEDOSTĘPNA'));text('teleEepromState',boolLabel(m.eeprom_ready,'GOTOWY','BŁĄD'));text('teleCanCounts',`${s.counters.hello} / ${s.counters.ack}`);const cd=s.can_diag||{};text('teleCanErrors',finite(cd.bus_errors)?`${cd.bus_errors} bus · ${cd.tx_failed||0} TX`:'Brak danych w protokole');text('teleProtocol',s.protocol||'—');text('sessionName',s.session||'—');text('teleUptime',duration(s.heartbeat.uptime_s));text('hbSeq',s.heartbeat.seq??'—');plottedHistory=s.history||{mcu:[],sd:[]};$('chartEmpty').hidden=!!((plottedHistory.mcu||[]).length||(plottedHistory.sd||[]).length);drawChart();}
++  function renderTelemetry(s){const m=s.mission||{},counts=s.packet_counts||{};text('teleMcu',fmt(s.temperatures.mcu.value,1));text('teleSd',fmt(s.temperatures.sd.value,1));text('teleBattery',finite(m.battery_sim_mv)?m.battery_sim_mv:'—');text('mcuAdc',s.temperatures.mcu.adc!=null?'ADC '+s.temperatures.mcu.adc:'ADC —');text('sdAdc',s.temperatures.sd.adc!=null?'ADC '+s.temperatures.sd.adc:'ADC —');text('packetCount',Object.values(counts).reduce((a,b)=>a+Number(b||0),0));text('packetKinds',Object.keys(counts).length+' typów');renderAxes('acc',s.imu.acc,2);renderAxes('gyro',s.imu.gyro,250);setTag('imuStateTag',Number(s.imu_status.state)===1?'WHO_AM_I OK':'STATUS '+(s.imu_status.state??'—'),Number(s.imu_status.state)===1?'good':'warn');text('teleSdState',boolLabel(m.sd_ready,'GOTOWA','NIEDOSTĘPNA'));text('teleEepromState',boolLabel(m.eeprom_ready,'GOTOWY','BŁĄD'));text('teleCanCounts',`${s.counters.hello} / ${s.counters.ack}`);const cd=s.can_diag||{};text('teleCanErrors',finite(cd.bus_errors)?`${cd.bus_errors} bus · ${cd.tx_failed||0} TX${finite(cd.tx_error_counter)?` · TEC ${cd.tx_error_counter} / REC ${cd.rx_error_counter}`:''}`:'Brak danych w protokole');text('teleProtocol',s.protocol||'—');text('sessionName',s.session||'—');text('teleUptime',duration(s.heartbeat.uptime_s));text('hbSeq',s.heartbeat.seq??'—');plottedHistory=s.history||{mcu:[],sd:[]};$('chartEmpty').hidden=!!((plottedHistory.mcu||[]).length||(plottedHistory.sd||[]).length);drawChart();}
+   function renderAxes(prefix,d,range){['x','y','z'].forEach(axis=>{const v=d?.[axis];text(prefix+axis.toUpperCase(),finite(v)?`${Number(v)>=0?'+':''}${fmt(v,prefix==='acc'?4:3)}`:'—');const bar=$(prefix+axis.toUpperCase()+'Bar'),f=finite(v)?Math.max(-1,Math.min(1,Number(v)/range)):0;bar.style.width=Math.abs(f*50)+'%';bar.style.left=(f<0?50+f*50:50)+'%';});if(['x','y','z'].every(a=>finite(d?.[a]))){const mag=Math.hypot(d.x,d.y,d.z);text(prefix+'Magnitude',prefix==='acc'?`|a| ${fmt(mag,3)} g`:`|ω| ${fmt(mag,3)} °/s`);}}
+   function drawChart(){const canvas=$('tempChart');if(!canvas)return;const rect=canvas.getBoundingClientRect();if(!rect.width||!rect.height)return;const dpr=Math.min(2,devicePixelRatio||1);canvas.width=Math.round(rect.width*dpr);canvas.height=Math.round(rect.height*dpr);const c=canvas.getContext('2d');c.scale(dpr,dpr);const w=rect.width,h=rect.height,p={l:42,r:12,t:13,b:25};c.clearRect(0,0,w,h);const all=[...(plottedHistory.mcu||[]),...(plottedHistory.sd||[])];if(!all.length)return;const now=Date.now(),minT=now-480000;let vals=all.map(x=>x.v).filter(Number.isFinite),minV=Math.floor(Math.min(...vals)-1),maxV=Math.ceil(Math.max(...vals)+1);if(maxV-minV<4){minV-=2;maxV+=2;}c.font='9px system-ui';c.fillStyle='#5e7484';c.strokeStyle='#1d3242';c.lineWidth=1;for(let i=0;i<5;i++){const y=p.t+(h-p.t-p.b)*i/4,val=maxV-(maxV-minV)*i/4;c.beginPath();c.moveTo(p.l,y);c.lineTo(w-p.r,y);c.stroke();c.fillText(fmt(val,0)+'°',5,y+3);}for(let i=0;i<5;i++){const x=p.l+(w-p.l-p.r)*i/4;c.fillText(`-${8-i*2}m`,x-7,h-6);}const draw=(arr,color)=>{c.strokeStyle=color;c.lineWidth=2;c.beginPath();let started=false;arr.filter(q=>q.t>=minT).forEach(q=>{const x=p.l+(q.t-minT)/480000*(w-p.l-p.r),y=p.t+(maxV-q.v)/(maxV-minV)*(h-p.t-p.b);started?c.lineTo(x,y):c.moveTo(x,y);started=true;});if(started)c.stroke();};draw(plottedHistory.mcu||[],'#2fd6c9');draw(plottedHistory.sd||[],'#9b8cff');}
+ 
+   function renderDiagnostics(s){const logs=(s.logs||[]).filter(x=>(x.id||0)>showLogsAfter).filter(x=>activeFilter==='all'||x.kind===activeFilter);text('eventCount',logs.length+' wpisów');const box=$('consoleOutput'),near=box.scrollTop+box.clientHeight>=box.scrollHeight-40,frag=document.createDocumentFragment();logs.slice(-180).forEach(x=>{const row=document.createElement('div');row.className='console-line';row.dataset.kind=x.kind;const t=document.createElement('time'),v=document.createElement('span');t.textContent=x.time;v.textContent=x.text;row.append(t,v);frag.append(row);});box.replaceChildren(frag);if(near)box.scrollTop=box.scrollHeight;
+     const frames=s.raw_frames||[];if(frames.length){setTag('rawCanTag','DOSTĘPNE','good');const out=$('rawCanOutput');out.className='raw-frame-list';out.replaceChildren();frames.slice(-50).reverse().forEach(f=>{const el=document.createElement('div');el.innerHTML='<span></span><b></b><code></code>';el.querySelector('span').textContent=f.direction||'RX';el.querySelector('b').textContent=finite(f.id)?'0x'+Number(f.id).toString(16).toUpperCase():'—';el.querySelector('code').textContent=f.data_hex||'—';out.append(el);});}else setTag('rawCanTag','NIEDOSTĘPNE','warn');
+     const errors=(s.logs||[]).filter(x=>x.kind==='error').slice(-8).reverse();const eb=$('detailedErrors');eb.replaceChildren();if(!errors.length)eb.innerHTML='<div class="empty-state">Brak zgłoszonych błędów.</div>';errors.forEach(e=>{const el=document.createElement('div');el.className='error-item';el.innerHTML='<strong></strong><span></span>';el.querySelector('strong').textContent=e.text;el.querySelector('span').textContent=e.time;eb.append(el);});
+-    const gaps=$('protocolGaps');if(!gaps.childElementCount)(s.protocol_gaps||[]).forEach(g=>{const el=document.createElement('div');el.className='protocol-gap';el.innerHTML='<strong></strong><p></p>';el.querySelector('strong').textContent=g.label;el.querySelector('p').textContent=g.required;gaps.append(el);});text('eepromCount',(s.eeprom||[]).length+' rekordów');const r=(s.responses||[]).at(-1);text('lastCommandResponse',r?`Ostatnia odpowiedź: ${r.op||r.id} · ${r.status} · ${r.message||'—'}`:'Ostatnia odpowiedź: —');if(r&&pendingCommandId&&r.id===pendingCommandId){text('commandNotice',`${r.status==='ok'?'Potwierdzono':'Odrzucono'} ${r.id}: ${r.message||r.status}`);pendingCommandId=null;}handleWorkflow(s.responses||[]);
+-  }
+-
+-  function render(s){if(!s||s.type!=='snapshot')return;latest=s;linkRender(s);renderMission(s);renderOrbit(s);renderCamera(s);renderTelemetry(s);renderDiagnostics(s);}
++    const gaps=$('protocolGaps');if(!gaps.childElementCount)(s.protocol_gaps||[]).forEach(g=>{const el=document.createElement('div');el.className='protocol-gap';el.innerHTML='<strong></strong><p></p>';el.querySelector('strong').textContent=g.label;el.querySelector('p').textContent=g.required;gaps.append(el);});text('eepromCount',(s.eeprom||[]).length+' rekordów');const r=(s.responses||[]).at(-1);text('lastCommandResponse',r?`Ostatnia odpowiedź: ${r.op||r.id} · ${r.status} · ${r.message||'—'}`:'Ostatnia odpowiedź: —');if(r&&pendingCommandId&&r.id===pendingCommandId){text('commandNotice',`${r.status==='ok'?'Potwierdzono':'Odrzucono'} ${r.id}: ${r.message||r.status}`);pendingCommandId=null;}
++  }
++
++  function render(s){if(!s||s.type!=='snapshot')return;latest=s;handleWorkflow(s);linkRender(s);renderMission(s);renderOrbit(s);renderCamera(s);renderTelemetry(s);renderDiagnostics(s);}
+   function connectWs(){clearTimeout(reconnectTimer);const protocol=location.protocol==='https:'?'wss:':'ws:';ws=new WebSocket(`${protocol}//${location.host}/ws`);ws.onmessage=e=>{try{render(JSON.parse(e.data));}catch(err){console.error(err);}};ws.onclose=()=>{reconnectTimer=setTimeout(connectWs,1800);};ws.onerror=()=>ws.close();}
+   $('logFilter').addEventListener('change',e=>{activeFilter=e.target.value;if(latest)renderDiagnostics(latest);});$('clearConsole').addEventListener('click',()=>{showLogsAfter=Math.max(0,...(latest?.logs||[]).map(x=>x.id||0));if(latest)renderDiagnostics(latest);});
+   window.addEventListener('resize',()=>{clearTimeout(window._chartResize);window._chartResize=setTimeout(drawChart,120);});
++  setInterval(()=>{if(captureWorkflow&&Date.now()>captureWorkflow.deadline){finishCapture('Timeout operacji kamery. Sprawdź diagnostykę przed ponowieniem.',true);if(latest)linkRender(latest);}},1000);
+   setInterval(()=>text('systemClock',new Intl.DateTimeFormat('pl-PL',{hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(new Date())),1000);
+   navigate(location.hash.slice(1)||'mission');loadPorts();loadGallery();connectWs();
+ })();
+--- a/software/ground-station/frontend/index.html
++++ b/software/ground-station/frontend/index.html
+@@ -62,5 +62,5 @@
+     </main>
+   </div>
+ </div>
+-<div id="sidebarBackdrop" class="sidebar-backdrop" hidden></div><div id="toast" class="toast" role="status"></div><script src="/assets/app.js?v=4" defer></script>
++<div id="sidebarBackdrop" class="sidebar-backdrop" hidden></div><div id="toast" class="toast" role="status"></div><script src="/assets/app.js?v=5" defer></script>
+ </body></html>
+--- a/software/ground-station/server.py
++++ b/software/ground-station/server.py
+@@ -214,8 +214,8 @@
+                 self.error = f"JPEG #{photo_id}: niekompletny lub niepoprawny plik"
+                 self.reset_active()
+                 return self.error
+-            self.last_complete = time.time()
+-            duration = max(.001, self.last_complete - (self.started_at or self.last_complete))
++            completed_at = time.time()
++            duration = max(.001, completed_at - (self.started_at or completed_at))
+             stats = {"photo_id": photo_id, "size": len(payload), "transfer_s": duration,
+                      "rate_bps": len(payload) / duration, "completed_at": iso_now()}
+             existing = sorted(PHOTOS.glob(f"photo_{photo_id}_*.jpg"))
+@@ -230,6 +230,7 @@
+                     return self.error
+                 filename = same.name
+                 stats.update({"filename": filename, "duplicate_delivery": True})
++                self.last_complete = completed_at
+                 self.last_file = filename
+                 self.last_stats = stats
+                 self.error = None
+@@ -249,6 +250,7 @@
+                 self.error = f"Błąd zapisu JPEG: {exc}"
+                 self.reset_active()
+                 return self.error
++            self.last_complete = completed_at
+             self.last_file = filename
+             self.last_stats = stats
+             self.error = None
+@@ -372,6 +374,39 @@
+             if photo_id:
+                 item["photo_id"] = photo_id
+ 
++    def _mode_transition(self, mode: int, now: float, *, confirmed_entry: bool = False) -> None:
++        old = self.mission.get("mode")
++        if mode not in MODE_NAMES:
++            return
++        if mode != old:
++            self.relay["armed"] = None  # effective AUTONOMOUS permission is not a BENCH arm ACK
++        if mode != old or confirmed_entry:
++            self.mission_clock = None
++            self.mission["orbit_anchor_uptime_s"] = None
++            self.mission["orbit_number_known"] = False
++            self.operations.clear()
++        self.mission.update(mode=mode, mode_name=MODE_NAMES[mode])
++        if mode == 2 and (confirmed_entry or (old in (1, 3) and old != mode)):
++            self.mission_clock = {"orbit_number": 1, "orbit_second": 0,
++                                  "received_at": now, "source": "mode_event" if confirmed_entry else "mode_transition",
++                                  "number_known": True}
++
++    def _contact_boundary(self, code: int, now: float) -> None:
++        # CONTACT_OPEN/CLOSE are actual OBC events, not synthetic photo acknowledgements.
++        if self.mission.get("mode") != 2 or self.mission.get("blackout"):
++            return
++        clock = self.mission_clock
++        orbit_ms = FIRMWARE_CONFIG["orbit_ms"]
++        phase = 0 if code == 3 else FIRMWARE_CONFIG["contact_window_ms"] // 1000
++        number, known = 1, False
++        if clock:
++            total = (clock["orbit_number"] - 1) * orbit_ms + clock["orbit_second"] * 1000
++            total += int(max(0, now - clock["received_at"]) * 1000)
++            number = max(1, round((total - phase * 1000) / orbit_ms) + 1)
++            known = clock.get("number_known", True)
++        self.mission_clock = {"orbit_number": number, "orbit_second": phase,
++                              "received_at": now, "source": "contact_event", "number_known": known}
++
+     def ingest(self, packet: dict[str, Any], raw_line: str | None = None) -> None:
+         kind = str(packet.get("type", "unknown"))
+         now = time.time()
+@@ -381,7 +416,7 @@
+                 # High-frequency telemetry is in CSV and dashboard, not a scrolling terminal flood.
+                 self._event("rx", raw_line if raw_line is not None else json.dumps(packet, ensure_ascii=False))
+             if kind in {"ntc", "imu", "heartbeat", "hello", "ack", "imu_status", "obc_status",
+-                        "mission_time", "photo_status"}:
++                        "mission_time", "photo_status", "mission_event"}:
+                 self.last_data_time = now
+             if kind == "ntc":
+                 sensor = str(packet.get("sensor", "")).lower()
+@@ -403,12 +438,18 @@
+             elif kind == "heartbeat":
+                 mode = packet.get("mode")
+                 previous_mode = self.mission.get("mode")
++                prev_uptime = finite_float(self.heartbeat.get("uptime_s"))
++                uptime_now = finite_float(packet.get("uptime_s"))
++                if prev_uptime is not None and uptime_now is not None and uptime_now < prev_uptime:
++                    self.mission_clock = None
++                    self.operations.clear()
++                    self.mission.update(mode=None, orbit_anchor_uptime_s=None, orbit_number_known=False)
++                    previous_mode = None
+                 self.heartbeat = {"uptime_s": packet.get("uptime_s"), "seq": packet.get("seq"),
+                                   "mode": mode, "flags": packet.get("flags"),
+                                   "version": packet.get("version"), "time": now}
+                 if as_int(mode, -1) in MODE_NAMES:
+-                    self.mission["mode"] = as_int(mode)
+-                    self.mission["mode_name"] = MODE_NAMES[as_int(mode)]
++                    self._mode_transition(as_int(mode), now)
+                     if previous_mode is not None and previous_mode != as_int(mode):
+                         uptime = finite_float(packet.get("uptime_s"))
+                         self.mission["mode_since_uptime_s"] = uptime
+@@ -430,15 +471,16 @@
+                                    "who_am_i": packet.get("who_am_i"), "errors": packet.get("errors"), "time": now}
+                 self._record(kind, value=packet.get("state"), payload=packet)
+             elif kind == "obc_status":
++                self._mode_transition(as_int(packet.get("mode"), -1), now)
+                 self.mission.update({k: packet.get(k) for k in ("mode", "mode_name", "contact", "sd_ready",
+                                                                      "eeprom_ready", "camera_state", "imu_state", "battery_sim_mv")})
+                 self.mission["time"] = now
+                 self._record(kind, payload=packet)
+             elif kind == "mission_time":
+                 orbit_number = max(0, as_int(packet.get("orbit_number"), 0))
+-                orbit_second = min(89, max(0, as_int(packet.get("orbit_second"), 0)))
++                orbit_second = min(FIRMWARE_CONFIG["orbit_ms"] // 1000 - 1, max(0, as_int(packet.get("orbit_second"), 0)))
+                 self.mission_clock = {"orbit_number": orbit_number, "orbit_second": orbit_second,
+-                                      "received_at": now}
++                                      "received_at": now, "source": "mission_time", "number_known": True}
+                 self.mission["contact"] = bool(packet.get("contact"))
+                 self.mission["auto_photo_enabled"] = bool(packet.get("auto_photo_enabled"))
+                 self.mission["blackout"] = bool(packet.get("forced_blackout"))
+@@ -462,9 +504,16 @@
+                 code = as_int(packet.get("code"), -1)
+                 value = as_int(packet.get("value"), 0)
+                 event_mode = as_int(packet.get("mode"), -1)
++                if code == 1:  # OBC BOOT invalidates the previous orbit epoch.
++                    self.mission_clock = None
++                    self.operations.clear()
++                    self.mission.update(mode=None, blackout=None, auto_photo_enabled=None,
++                                        orbit_anchor_uptime_s=None, orbit_number_known=False)
+                 if event_mode in MODE_NAMES:
+-                    self.mission["mode"] = event_mode
+-                    self.mission["mode_name"] = MODE_NAMES[event_mode]
++                    self._mode_transition(event_mode, now, confirmed_entry=(code == 2 and event_mode == 2 and self.mission.get("mode") != 2))
++                if code in (3, 4):
++                    self.mission["contact"] = code == 3
++                    self._contact_boundary(code, now)
+                 if code == 2:
+                     uptime = finite_float(self.heartbeat.get("uptime_s"))
+                     self.mission["mode_since_uptime_s"] = uptime
+@@ -500,8 +549,10 @@
+                 self.relay["time"] = now
+                 self._record(kind, payload=packet)
+             elif kind == "can_diag":
+-                self.can_diag.update({k: packet.get(k) for k in ("state", "rx_missed", "rx_overrun", "bus_errors", "tx_failed")})
++                self.can_diag.update({k: packet.get(k) for k in ("state", "rx_missed", "rx_overrun", "bus_errors", "tx_failed", "tx_error_counter", "rx_error_counter")})
+                 self.can_diag["time"] = now
++                self._record(kind, payload=packet)
++            elif kind in ("can_recovery", "station_link"):
+                 self._record(kind, payload=packet)
+             elif kind == "can_frame":
+                 frame = {**packet, "time": iso_now()}
+@@ -521,7 +572,10 @@
+                     "result": packet.get("result"), "reason_code": packet.get("reason_code"),
+                     "reason": packet.get("reason"), "detail": packet.get("detail"),
+                     "started_at": previous_started, "completed_at": completed,
+-                    "elapsed_s": elapsed, "error": packet.get("reason") if stage_code == 14 else None,
++                    "elapsed_s": elapsed, "error": (packet.get("reason") if stage_code == 14
++                        else None if stage_code == 1 else self.camera.get("error")),
++                    "error_reason_code": (as_int(packet.get("reason_code")) if stage_code == 14
++                        else None if stage_code == 1 else self.camera.get("error_reason_code")),
+                     "time": now,
+                 })
+                 self._record(kind, value=stage_code, payload=packet)
+@@ -547,12 +601,15 @@
+                     self.relay["time"] = now
+                 if packet.get("status") == "ok" and packet.get("op") == "set_auto_photo":
+                     self.mission["auto_photo_enabled"] = bool(as_int(packet.get("value"), 0))
++                if packet.get("status") == "ok" and packet.get("op") == "set_mode":
++                    self._mode_transition(as_int(packet.get("value"), -1), now)
++                if packet.get("status") == "ok" and packet.get("op") == "set_blackout":
++                    self.mission["blackout"] = bool(as_int(packet.get("value"), 0))
+                 # GET_STATUS answers carry useful flags that are absent from HEARTBEAT.
+                 if packet.get("op") == "get_status" and packet.get("status") == "ok":
+                     m = as_int(packet.get("mode"), -1)
+                     if m in MODE_NAMES:
+-                        self.mission["mode"] = m
+-                        self.mission["mode_name"] = MODE_NAMES[m]
++                        self._mode_transition(m, now)
+                     for key in ("contact", "sd_ready", "eeprom_ready", "imu_ready"):
+                         if key in packet:
+                             if key == "imu_ready":
+@@ -636,7 +693,9 @@
+         can_state = self.can_diag.get("state")
+         if can_state is not None and as_int(can_state, 1) != 1:
+             result.update(link_state="can_failure", message="Awaria CAN — brak synchronizacji z OBC")
+-        elif age is not None and age > 3.5:
++        elif age is None:
++            result.update(link_state="waiting_telemetry", message="Oczekiwanie na pierwszą telemetrię OBC")
++        elif age > 3.5:
+             result.update(link_state="stale_telemetry", message="Brak aktualnej telemetrii OBC")
+         else:
+             result.update(link_state="live", message="Telemetria OBC aktualna")
+@@ -658,13 +717,18 @@
+         if link_state != "can_failure" and (not predicted_contact or bool(self.mission.get("blackout"))):
+             link_state = "simulated_blackout"
+             message = "Symulowany brak łączności — pozycja przewidywana"
+-        predicted = sync_age > 1.5 or link_state != "live"
++        exact = self.mission_clock.get("source", "mission_time") == "mission_time"
++        predicted = not exact or sync_age > 1.5 or link_state != "live"
++        if not exact and link_state == "live":
++            message = "Szacowana faza orbity na podstawie zdarzeń OBC (brak ramki 0x132)"
++        if self.mission.get("blackout") and link_state != "can_failure":
++            message = "Blackout wymuszony — termin odzyskania kontaktu zależy od wyłączenia blokady"
+         result.update({
+-            "available": True, "source": "obc_mission_time" if not predicted else "predicted_from_obc_sync",
+-            "orbit_number": orbit_number, "number_known": True, "elapsed_ms": elapsed_ms,
++            "available": True, "source": ("obc_mission_time" if not predicted else "predicted_from_obc_sync") if exact else self.mission_clock.get("source"),
++            "orbit_number": orbit_number, "number_known": self.mission_clock.get("number_known", True), "elapsed_ms": elapsed_ms,
+             "orbit_second": elapsed_ms // 1000, "progress": elapsed_ms / orbit_ms,
+             "contact_remaining_ms": max(0, contact_ms - elapsed_ms) if predicted_contact else 0,
+-            "next_contact_ms": orbit_ms - elapsed_ms,
++            "next_contact_ms": None if self.mission.get("blackout") else orbit_ms - elapsed_ms,
+             "next_photo_ms": next_photo_ms, "predicted": predicted,
+             "predicted_contact": predicted_contact, "link_state": link_state, "message": message,
+         })
+@@ -697,6 +761,7 @@
+ class DeviceController:
+     def __init__(self) -> None:
+         self.lock = threading.RLock()
++        self.write_lock = threading.Lock()
+         self.stop = threading.Event()
+         self.reader: threading.Thread | None = None
+         self.device: Any = None
+@@ -740,7 +805,11 @@
+         with self.lock:
+             self._stop_locked()
+             try:
+-                device = serial.Serial(port, BAUD, timeout=0.25, write_timeout=0.5)
++                device = serial.Serial(port=None, baudrate=BAUD, timeout=0.25, write_timeout=0.5)
++                device.dtr = False
++                device.rts = False
++                device.port = port
++                device.open()
+             except Exception as exc:
+                 state.set_link("error", False, port, str(exc))
+                 raise ValueError(f"Otwarcie USB nie powiodło się: {exc}") from exc
+@@ -753,8 +822,14 @@
+             self.reader.start()
+ 
+     def _serial_loop(self, device: Any, stop: threading.Event, port: str) -> None:
++        next_heartbeat = 0.0
+         while not stop.is_set():
+             try:
++                now = time.monotonic()
++                if now >= next_heartbeat:
++                    with self.write_lock:
++                        device.write(b'{"type":"host_heartbeat"}\n')
++                    next_heartbeat = now + 1.0
+                 raw = device.readline()
+                 if raw:
+                     if len(raw) > 16384:
+@@ -833,7 +908,8 @@
+                 if self.device is None:
+                     raise ValueError("Port USB został zamknięty")
+                 try:
+-                    self.device.write((json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8"))
++                    with self.write_lock:
++                        self.device.write((json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8"))
+                 except Exception as exc:
+                     raise ValueError(f"Nie udało się wysłać komendy: {exc}") from exc
+                 state.log("tx", f"{name} · id={payload['id']} · wysłano przez USB (bez potwierdzenia)")
+--- a/software/ground-station/test_v3.py
++++ b/software/ground-station/test_v3.py
+@@ -71,7 +71,7 @@
+             server.state.ingest_line(json.dumps(packet))
+         s = self.client.get('/api/snapshot').json()
+         self.assertEqual(s['mission']['mode_name'], 'AUTONOMOUS')
+-        self.assertFalse(s['mission']['contact'])
++        self.assertTrue(s['mission']['contact'])  # CONTACT_OPEN is newer than obc_status
+         self.assertEqual(s['temperatures']['mcu']['value'],21.02)
+         self.assertEqual(s['imu']['acc']['z'],0.99)
+         self.assertEqual(s['eeprom'][0]['slot'],9)
+@@ -176,6 +176,47 @@
+         self.assertEqual(synced['operations'][-1]['status'], 'pending_transmission')
+         self.assertTrue(synced['operations'][-1]['confirmed_by_obc'])
+ 
++    def test_event_clock_without_mission_time(self):
++        st = server.state
++        st.set_link('serial', True, '/dev/cu.test')
++        with patch.object(server.time, 'time', return_value=1000.0):
++            st.ingest({'type':'mission_event','code':2,'mode':2,'value':2})
++        for dt, number, phase, remaining in [(5,1,5,85),(25,1,25,65),(45,1,45,45),(90,2,0,90),(155,2,65,25),(180,3,0,90)]:
++            with patch.object(server.time, 'time', return_value=1000.0+dt):
++                o=st.snapshot()['orbit']
++            self.assertTrue(o['available'] and o['predicted'])
++            self.assertEqual((o['orbit_number'],o['orbit_second'],o['next_contact_ms']), (number,phase,remaining*1000))
++        with patch.object(server.time, 'time', return_value=1180.2):
++            st.ingest({'type':'mission_event','code':3,'mode':2,'value':180000})
++            self.assertEqual(st.snapshot()['orbit']['orbit_second'],0)
++            st.ingest({'type':'can_diag','state':2})
++            self.assertEqual(st.snapshot()['orbit']['link_state'],'can_failure')
++            st.ingest({'type':'response','status':'ok','op':'set_blackout','value':1})
++            self.assertIsNone(st.snapshot()['orbit']['next_contact_ms'])
++            st.ingest({'type':'mission_event','code':1,'mode':1,'value':79})
++            self.assertFalse(st.snapshot()['orbit']['available'])
++
++    def test_serial_host_heartbeat(self):
++        import threading
++        stop = threading.Event()
++        class FakeReader(FakeSerial):
++            def readline(self):
++                stop.set()
++                return b''
++        fake = FakeReader()
++        server.controller._serial_loop(fake, stop, '/dev/cu.test')
++        self.assertEqual(fake.writes, [{'type':'host_heartbeat'}])
++
++    def test_join_mid_orbit(self):
++        st=server.state
++        st.set_link('serial',True,'/dev/cu.test')
++        with patch.object(server.time,'time',return_value=2000.0):
++            st.ingest({'type':'heartbeat','mode':2,'uptime_s':500,'flags':0})
++            self.assertFalse(st.snapshot()['orbit']['available'])
++            st.ingest({'type':'mission_event','code':3,'mode':2,'value':500000})
++            self.assertTrue(st.snapshot()['orbit']['available'])
++            self.assertFalse(st.snapshot()['orbit']['number_known'])
++
+     def test_demo_and_websocket(self):
+         self.assertEqual(self.client.post('/api/connect',json={'mode':'demo'}).status_code,200)
+         self.assertTrue(server.state.link['connected'])

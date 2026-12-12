@@ -1,0 +1,9 @@
+{
+  "duration_requested_s": 60,
+  "samples": 0,
+  "run_id": 42996,
+  "started": false,
+  "complete": false,
+  "stop_command_sent": false,
+  "end_reason": "interrupted"
+}

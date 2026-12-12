@@ -1,0 +1,3 @@
+task_type,start,end,status,description
+image,1,1,SAVED,Missing or incomplete planned task
+telemetry_slot,21,29,MISSING,No verified SD telemetry record

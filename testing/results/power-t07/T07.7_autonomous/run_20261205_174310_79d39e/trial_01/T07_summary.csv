@@ -1,0 +1,2 @@
+scenario,scenario_name,trial,samples,missing_samples,coverage_pct,read_errors,saturation_samples,integration_gaps,math_overflow_samples,measured_duration_s,current_min_mA,current_mean_mA,current_max_mA,current_stddev_mA,power_min_mW,power_mean_mW,power_max_mW,power_stddev_mW,energy_J,energy_mWh,valid_no_saturation,status,error,photos_received
+T07.7,Tryb AUTONOMOUS,1,55828,6,99.9892538596554,0,0,0,0,450.1169959998173,33.175,47.60261427957324,227.1,36.680991638937094,108.523,152.648615479688,672.499,109.6786344926818,68.73442180170561,19.092894944918225,True,ok,,2

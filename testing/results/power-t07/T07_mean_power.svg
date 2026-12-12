@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1030" height="420" viewBox="0 0 1030 420"><rect width="100%" height="100%" fill="white"/>
+<text x="20" y="32" font-size="21">Średnia moc [mW]</text>
+<path d="M300.00 50V395" stroke="gray"/>
+<text x="20" y="74">T07.1 Rozruch OBC (3/3)</text>
+<rect x="300.00" y="55" width="540.00" height="24" fill="#087e83"/>
+<text x="860" y="74">540.405</text>
+<text x="20" y="122">T07.2 Pobór bazowy (3/3)</text>
+<rect x="300.00" y="103" width="423.09" height="24" fill="#087e83"/>
+<text x="860" y="122">423.408</text>
+<text x="20" y="170">T07.3 Aktywność podsystemów (3/3)</text>
+<rect x="300.00" y="151" width="516.22" height="24" fill="#087e83"/>
+<text x="860" y="170">516.605</text>
+<text x="20" y="218">T07.4 Tryb BENCH (3/3)</text>
+<rect x="300.00" y="199" width="119.86" height="24" fill="#087e83"/>
+<text x="860" y="218">119.954</text>
+<text x="20" y="266">T07.5 Tryb SAFE (3/3)</text>
+<rect x="300.00" y="247" width="181.12" height="24" fill="#087e83"/>
+<text x="860" y="266">181.252</text>
+<text x="20" y="314">T07.6 Obrazowanie (3/3)</text>
+<rect x="300.00" y="295" width="191.44" height="24" fill="#087e83"/>
+<text x="860" y="314">191.581</text>
+<text x="20" y="362">T07.7 Tryb AUTONOMOUS (3/3)</text>
+<rect x="300.00" y="343" width="153.45" height="24" fill="#087e83"/>
+<text x="860" y="362">153.566</text>
+</svg>

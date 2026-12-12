@@ -1,0 +1,6 @@
+proba,data_czas,rodzaj_resetu,reset_mask,czas_heartbeat_stm_ms,czas_heartbeat_operator_ms,czas_heartbeat_pc,czas_gotowosc_stm_ms,czas_gotowosc_operator_ms,czas_gotowosc_pc,status_can,status_i2c,status_adc,status_imu,status_eeprom,status_microsd,tryb_obc,wynik_diagnostyki,nieoczekiwane_restarty,wynik_proby,uwagi
+1,2026-11-29T13:14:35.432+01:00,BOR+PIN,48,3512,4715,2026-11-29T13:14:40.147+01:00,3515,4919,2026-11-29T13:14:40.351+01:00,OK,OK,OK,OK,OK,OK,BENCH,OK,0,PASS,Wszystkie kryteria T01 spełnione
+2,2026-11-29T13:14:47.840+01:00,BOR+PIN,48,3539,4756,2026-11-29T13:14:52.597+01:00,3544,4961,2026-11-29T13:14:52.801+01:00,OK,OK,OK,OK,OK,OK,BENCH,OK,0,PASS,Wszystkie kryteria T01 spełnione
+3,2026-11-29T13:15:04.012+01:00,BOR+PIN,48,3509,6456,2026-11-29T13:15:10.468+01:00,3513,6660,2026-11-29T13:15:10.672+01:00,OK,OK,OK,OK,OK,OK,BENCH,OK,0,PASS,Wszystkie kryteria T01 spełnione
+4,2026-11-29T13:15:19.488+01:00,BOR+PIN,48,3503,7477,2026-11-29T13:15:26.965+01:00,3506,7682,2026-11-29T13:15:27.169+01:00,OK,OK,OK,OK,OK,OK,BENCH,OK,0,PASS,Wszystkie kryteria T01 spełnione
+5,2026-11-29T13:15:36.891+01:00,BOR+PIN,48,3509,5625,2026-11-29T13:15:42.517+01:00,3513,5830,2026-11-29T13:15:42.721+01:00,OK,OK,OK,OK,OK,OK,BENCH,OK,0,PASS,Wszystkie kryteria T01 spełnione

@@ -1,0 +1,134 @@
+{
+  "protocol": "SilesiaSat1 CAN BENCH v1",
+  "bitrate": 1000000,
+  "host_start_utc": "2026-11-21T12:02:41.057295+00:00",
+  "phases": [
+    {
+      "id": 1,
+      "name": "Spoczynek / bazowy HB",
+      "rate": 0,
+      "seconds": 60
+    },
+    {
+      "id": 2,
+      "name": "500 fps",
+      "rate": 500,
+      "seconds": 60
+    },
+    {
+      "id": 3,
+      "name": "2000 fps",
+      "rate": 2000,
+      "seconds": 90
+    },
+    {
+      "id": 4,
+      "name": "5000 fps",
+      "rate": 5000,
+      "seconds": 120
+    },
+    {
+      "id": 5,
+      "name": "8000 fps",
+      "rate": 8000,
+      "seconds": 120
+    },
+    {
+      "id": 6,
+      "name": "MAX - dlugotrwale",
+      "rate": 4294967295,
+      "seconds": 120
+    },
+    {
+      "id": 7,
+      "name": "Regeneracja 1",
+      "rate": 0,
+      "seconds": 60
+    },
+    {
+      "id": 8,
+      "name": "Impuls MAX 1/6",
+      "rate": 4294967295,
+      "seconds": 10
+    },
+    {
+      "id": 9,
+      "name": "Przerwa 1/6",
+      "rate": 0,
+      "seconds": 10
+    },
+    {
+      "id": 10,
+      "name": "Impuls MAX 2/6",
+      "rate": 4294967295,
+      "seconds": 10
+    },
+    {
+      "id": 11,
+      "name": "Przerwa 2/6",
+      "rate": 0,
+      "seconds": 10
+    },
+    {
+      "id": 12,
+      "name": "Impuls MAX 3/6",
+      "rate": 4294967295,
+      "seconds": 10
+    },
+    {
+      "id": 13,
+      "name": "Przerwa 3/6",
+      "rate": 0,
+      "seconds": 10
+    },
+    {
+      "id": 14,
+      "name": "Impuls MAX 4/6",
+      "rate": 4294967295,
+      "seconds": 10
+    },
+    {
+      "id": 15,
+      "name": "Przerwa 4/6",
+      "rate": 0,
+      "seconds": 10
+    },
+    {
+      "id": 16,
+      "name": "Impuls MAX 5/6",
+      "rate": 4294967295,
+      "seconds": 10
+    },
+    {
+      "id": 17,
+      "name": "Przerwa 5/6",
+      "rate": 0,
+      "seconds": 10
+    },
+    {
+      "id": 18,
+      "name": "Impuls MAX 6/6",
+      "rate": 4294967295,
+      "seconds": 10
+    },
+    {
+      "id": 19,
+      "name": "Przerwa 6/6",
+      "rate": 0,
+      "seconds": 10
+    },
+    {
+      "id": 20,
+      "name": "3000 fps po impulsach",
+      "rate": 3000,
+      "seconds": 90
+    },
+    {
+      "id": 21,
+      "name": "Regeneracja koncowa",
+      "rate": 0,
+      "seconds": 60
+    }
+  ],
+  "duration_expected_s": 900
+}

@@ -1,0 +1,35 @@
+{
+  "samples": 39,
+  "observed_duration_s": 38.0,
+  "last_total_frames": 0,
+  "observed_frames_delta": 0,
+  "payload_MB_observed": 0.0,
+  "missing_delta": 0,
+  "bad_delta": 0,
+  "out_of_order_delta": 0,
+  "seq_reset_suspicions_delta": 0,
+  "rxmiss_delta": 0,
+  "rx_overrun_delta": 0,
+  "bus_error_delta": 0,
+  "max_hb_age_ms": 740,
+  "max_observed_hb_gap_ms": 1000,
+  "phase_results": [
+    {
+      "phase_id": 1,
+      "phase_name": "Spoczynek / bazowy HB",
+      "target_fps": 0,
+      "samples": 39,
+      "mean_fps": 0.0,
+      "max_fps": 0.0,
+      "max_hb_age_ms": 740,
+      "max_observed_hb_gap_ms": 1000
+    }
+  ],
+  "notes": [
+    "Przepustowosc to bajty danych aplikacyjnych (8 bajtow/ramke), nie narzut CAN.",
+    "Missing wykrywa luki sekwencji, nie dowodzi bledu warstwy fizycznej.",
+    "BusErr/RXmiss to liczniki po stronie ESP32; zwykle narastajace od uruchomienia sterownika.",
+    "HEARTBEAT age jest wiekiem ostatniego komunikatu w chwili probkowania, nie dokladnym opoznieniem ramki.",
+    "Nie ma sprzetowego pomiaru zajetosci CAN ani gwarancji, ze kazda ramka dodana do Tx na OBC zostala wyslana."
+  ]
+}

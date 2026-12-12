@@ -1,0 +1,8 @@
+Badanie T01 – zimny start OBC i inicjalizacja urządzeń peryferyjnych
+Rozpoczęcie: 2026-11-29T13:54:08.383+01:00
+Liczba prób: 2/5
+PASS: 0; FAIL: 0; NIEKOMPLETNA: 2
+Wymaganie W01: NIESPEŁNIONE / BRAK PEŁNYCH DANYCH
+
+Próba 1: NIEKOMPLETNA; reset=BRAK DANYCH; heartbeat=None ms; gotowość=None ms; uwagi=Rozpoczęto kolejną próbę przed zakończeniem poprzedniej
+Próba 2: NIEKOMPLETNA; reset=BRAK DANYCH; heartbeat=None ms; gotowość=None ms; uwagi=brak

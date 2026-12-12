@@ -1,0 +1,343 @@
+task_type,start,end,status,description
+image,59,59,FAILED,"camera_error=0x44030005,detail=261"
+image,106,106,FAILED,"camera_error=0x73030005,detail=261"
+image,116,116,FAILED,"camera_error=0x7d040005,detail=261"
+image,149,149,FAILED,"camera_error=0x9e030507,detail=263"
+image,150,150,FAILED,"camera_error=0x9f030507,detail=263"
+image,151,151,FAILED,"camera_error=0xa0030507,detail=263"
+image,152,152,FAILED,"camera_error=0xa1030507,detail=263"
+image,153,153,FAILED,"camera_error=0xa2030507,detail=263"
+image,154,154,FAILED,"camera_error=0xa3030507,detail=263"
+image,155,155,FAILED,"camera_error=0xa4030507,detail=263"
+image,156,156,FAILED,"camera_error=0xa5030507,detail=263"
+image,157,157,FAILED,"camera_error=0xa6030507,detail=263"
+image,158,158,FAILED,"camera_error=0xa7030507,detail=263"
+image,159,159,FAILED,"camera_error=0xa8030507,detail=263"
+image,160,160,FAILED,"camera_error=0xa9030507,detail=263"
+image,161,161,FAILED,"camera_error=0xaa030507,detail=263"
+image,162,162,FAILED,"camera_error=0xab030507,detail=263"
+image,163,163,FAILED,"camera_error=0xac030507,detail=263"
+image,164,164,FAILED,"camera_error=0xad030507,detail=263"
+image,165,165,FAILED,"camera_error=0xae030507,detail=263"
+image,166,166,FAILED,"camera_error=0xaf030507,detail=263"
+image,167,167,FAILED,"camera_error=0xb0030507,detail=263"
+image,168,168,FAILED,"camera_error=0xb1030507,detail=263"
+image,169,169,FAILED,"camera_error=0xb2030507,detail=263"
+image,170,170,FAILED,"camera_error=0xb3030507,detail=263"
+image,171,171,FAILED,"camera_error=0xb4030507,detail=263"
+image,172,172,FAILED,"camera_error=0xb5030507,detail=263"
+image,173,173,FAILED,"camera_error=0xb6030507,detail=263"
+image,174,174,FAILED,"camera_error=0xb7030507,detail=263"
+image,175,175,FAILED,"camera_error=0xb8030507,detail=263"
+image,176,176,FAILED,"camera_error=0xb9030507,detail=263"
+image,177,177,FAILED,"camera_error=0xba030507,detail=263"
+image,178,178,FAILED,"camera_error=0xbb030507,detail=263"
+image,179,179,FAILED,"camera_error=0xbc030507,detail=263"
+image,180,180,FAILED,"camera_error=0xbd030507,detail=263"
+image,181,181,FAILED,"camera_error=0xbe030507,detail=263"
+image,182,182,FAILED,"camera_error=0xbf030507,detail=263"
+image,183,183,FAILED,"camera_error=0xc0030507,detail=263"
+image,184,184,FAILED,"camera_error=0xc1030507,detail=263"
+image,185,185,FAILED,"camera_error=0xc2030507,detail=263"
+image,186,186,FAILED,"camera_error=0xc3030507,detail=263"
+image,187,187,FAILED,"camera_error=0xc4030507,detail=263"
+image,188,188,FAILED,"camera_error=0xc5030507,detail=263"
+image,189,189,FAILED,"camera_error=0xc6030507,detail=263"
+image,190,190,FAILED,"camera_error=0xc7030507,detail=263"
+image,191,191,FAILED,"camera_error=0xc8030507,detail=263"
+image,192,192,FAILED,"camera_error=0xc9030507,detail=263"
+image,193,193,FAILED,"camera_error=0xca030507,detail=263"
+image,194,194,FAILED,"camera_error=0xcb030507,detail=263"
+image,195,195,FAILED,"camera_error=0xcc030507,detail=263"
+image,196,196,FAILED,"camera_error=0xcd030507,detail=263"
+image,197,197,FAILED,"camera_error=0xce030507,detail=263"
+image,198,198,FAILED,"camera_error=0xcf030507,detail=263"
+image,199,199,FAILED,"camera_error=0xd0030507,detail=263"
+image,200,200,FAILED,"camera_error=0xd1030507,detail=263"
+image,201,201,FAILED,"camera_error=0xd2030507,detail=263"
+image,202,202,FAILED,"camera_error=0xd3030507,detail=263"
+image,203,203,FAILED,"camera_error=0xd4030507,detail=263"
+image,204,204,FAILED,"camera_error=0xd5030507,detail=263"
+image,205,205,FAILED,"camera_error=0xd6030507,detail=263"
+image,206,206,FAILED,"camera_error=0xd7030507,detail=263"
+image,207,207,FAILED,"camera_error=0xd8030507,detail=263"
+image,208,208,FAILED,"camera_error=0xd9030507,detail=263"
+image,209,209,FAILED,"camera_error=0xda030507,detail=263"
+image,210,210,FAILED,"camera_error=0xdb030507,detail=263"
+image,211,211,FAILED,"camera_error=0xdc030507,detail=263"
+image,212,212,FAILED,"camera_error=0xdd030507,detail=263"
+image,213,213,FAILED,"camera_error=0xde030507,detail=263"
+image,214,214,FAILED,"camera_error=0xdf030507,detail=263"
+image,215,215,FAILED,"camera_error=0xe0030507,detail=263"
+image,216,216,FAILED,"camera_error=0xe1030507,detail=263"
+image,217,217,FAILED,"camera_error=0xe2030507,detail=263"
+image,218,218,FAILED,"camera_error=0xe3030507,detail=263"
+image,219,219,FAILED,"camera_error=0xe4030507,detail=263"
+image,220,220,FAILED,"camera_error=0xe5030507,detail=263"
+image,221,221,FAILED,"camera_error=0xe6030507,detail=263"
+image,222,222,FAILED,"camera_error=0xe7030507,detail=263"
+image,223,223,FAILED,"camera_error=0xe8030507,detail=263"
+image,224,224,FAILED,"camera_error=0xe9030507,detail=263"
+image,225,225,FAILED,"camera_error=0xea030507,detail=263"
+image,226,226,FAILED,"camera_error=0xeb030507,detail=263"
+image,227,227,FAILED,"camera_error=0xec030507,detail=263"
+image,228,228,FAILED,"camera_error=0xed030507,detail=263"
+image,229,229,FAILED,"camera_error=0xee030507,detail=263"
+image,230,230,FAILED,"camera_error=0xef030507,detail=263"
+image,231,231,FAILED,"camera_error=0xf0030507,detail=263"
+image,232,232,FAILED,"camera_error=0xf1030507,detail=263"
+image,233,233,FAILED,"camera_error=0xf2030507,detail=263"
+image,234,234,FAILED,"camera_error=0xf3030507,detail=263"
+image,235,235,FAILED,"camera_error=0xf4030507,detail=263"
+image,236,236,FAILED,"camera_error=0xf5030507,detail=263"
+image,237,237,FAILED,"camera_error=0xf6030507,detail=263"
+image,238,238,FAILED,"camera_error=0xf7030507,detail=263"
+image,239,239,FAILED,"camera_error=0xf8030507,detail=263"
+image,240,240,FAILED,"camera_error=0xf9030507,detail=263"
+telemetry_slot,6168,6168,MISSING,No verified SD telemetry record
+telemetry_slot,6258,6258,MISSING,No verified SD telemetry record
+telemetry_slot,6348,6348,MISSING,No verified SD telemetry record
+telemetry_slot,6438,6438,MISSING,No verified SD telemetry record
+telemetry_slot,6481,6481,MISSING,No verified SD telemetry record
+telemetry_slot,6528,6528,MISSING,No verified SD telemetry record
+telemetry_slot,6571,6571,MISSING,No verified SD telemetry record
+telemetry_slot,6618,6618,MISSING,No verified SD telemetry record
+telemetry_slot,6661,6661,MISSING,No verified SD telemetry record
+telemetry_slot,6708,6708,MISSING,No verified SD telemetry record
+telemetry_slot,6751,6751,MISSING,No verified SD telemetry record
+telemetry_slot,6798,6798,MISSING,No verified SD telemetry record
+telemetry_slot,6841,6841,MISSING,No verified SD telemetry record
+telemetry_slot,6888,6888,MISSING,No verified SD telemetry record
+telemetry_slot,6931,6931,MISSING,No verified SD telemetry record
+telemetry_slot,6978,6978,MISSING,No verified SD telemetry record
+telemetry_slot,7021,7021,MISSING,No verified SD telemetry record
+telemetry_slot,7068,7068,MISSING,No verified SD telemetry record
+telemetry_slot,7111,7111,MISSING,No verified SD telemetry record
+telemetry_slot,7158,7158,MISSING,No verified SD telemetry record
+telemetry_slot,7201,7201,MISSING,No verified SD telemetry record
+telemetry_slot,7248,7248,MISSING,No verified SD telemetry record
+telemetry_slot,7291,7291,MISSING,No verified SD telemetry record
+telemetry_slot,7338,7338,MISSING,No verified SD telemetry record
+telemetry_slot,7381,7381,MISSING,No verified SD telemetry record
+telemetry_slot,7428,7428,MISSING,No verified SD telemetry record
+telemetry_slot,7471,7471,MISSING,No verified SD telemetry record
+telemetry_slot,7518,7518,MISSING,No verified SD telemetry record
+telemetry_slot,7561,7561,MISSING,No verified SD telemetry record
+telemetry_slot,7608,7608,MISSING,No verified SD telemetry record
+telemetry_slot,7651,7651,MISSING,No verified SD telemetry record
+telemetry_slot,7698,7698,MISSING,No verified SD telemetry record
+telemetry_slot,7741,7741,MISSING,No verified SD telemetry record
+telemetry_slot,7788,7788,MISSING,No verified SD telemetry record
+telemetry_slot,7831,7831,MISSING,No verified SD telemetry record
+telemetry_slot,7878,7878,MISSING,No verified SD telemetry record
+telemetry_slot,7921,7921,MISSING,No verified SD telemetry record
+telemetry_slot,7968,7968,MISSING,No verified SD telemetry record
+telemetry_slot,8011,8011,MISSING,No verified SD telemetry record
+telemetry_slot,8058,8058,MISSING,No verified SD telemetry record
+telemetry_slot,8101,8101,MISSING,No verified SD telemetry record
+telemetry_slot,8148,8148,MISSING,No verified SD telemetry record
+telemetry_slot,8191,8191,MISSING,No verified SD telemetry record
+telemetry_slot,8238,8238,MISSING,No verified SD telemetry record
+telemetry_slot,8281,8281,MISSING,No verified SD telemetry record
+telemetry_slot,8328,8328,MISSING,No verified SD telemetry record
+telemetry_slot,8371,8371,MISSING,No verified SD telemetry record
+telemetry_slot,8418,8418,MISSING,No verified SD telemetry record
+telemetry_slot,8461,8461,MISSING,No verified SD telemetry record
+telemetry_slot,8508,8508,MISSING,No verified SD telemetry record
+telemetry_slot,8551,8551,MISSING,No verified SD telemetry record
+telemetry_slot,8598,8598,MISSING,No verified SD telemetry record
+telemetry_slot,8641,8641,MISSING,No verified SD telemetry record
+telemetry_slot,8688,8688,MISSING,No verified SD telemetry record
+telemetry_slot,8731,8731,MISSING,No verified SD telemetry record
+telemetry_slot,8778,8778,MISSING,No verified SD telemetry record
+telemetry_slot,8821,8821,MISSING,No verified SD telemetry record
+telemetry_slot,8868,8869,MISSING,No verified SD telemetry record
+telemetry_slot,8911,8911,MISSING,No verified SD telemetry record
+telemetry_slot,8958,8959,MISSING,No verified SD telemetry record
+telemetry_slot,9001,9001,MISSING,No verified SD telemetry record
+telemetry_slot,9048,9049,MISSING,No verified SD telemetry record
+telemetry_slot,9091,9092,MISSING,No verified SD telemetry record
+telemetry_slot,9138,9139,MISSING,No verified SD telemetry record
+telemetry_slot,9181,9182,MISSING,No verified SD telemetry record
+telemetry_slot,9228,9229,MISSING,No verified SD telemetry record
+telemetry_slot,9271,9272,MISSING,No verified SD telemetry record
+telemetry_slot,9318,9319,MISSING,No verified SD telemetry record
+telemetry_slot,9361,9362,MISSING,No verified SD telemetry record
+telemetry_slot,9408,9409,MISSING,No verified SD telemetry record
+telemetry_slot,9451,9452,MISSING,No verified SD telemetry record
+telemetry_slot,9498,9499,MISSING,No verified SD telemetry record
+telemetry_slot,9588,9589,MISSING,No verified SD telemetry record
+telemetry_slot,9631,9632,MISSING,No verified SD telemetry record
+telemetry_slot,9678,9679,MISSING,No verified SD telemetry record
+telemetry_slot,9721,9722,MISSING,No verified SD telemetry record
+telemetry_slot,9768,9769,MISSING,No verified SD telemetry record
+telemetry_slot,9811,9812,MISSING,No verified SD telemetry record
+telemetry_slot,9858,9859,MISSING,No verified SD telemetry record
+telemetry_slot,9901,9902,MISSING,No verified SD telemetry record
+telemetry_slot,9948,9949,MISSING,No verified SD telemetry record
+telemetry_slot,9991,9992,MISSING,No verified SD telemetry record
+telemetry_slot,10038,10039,MISSING,No verified SD telemetry record
+telemetry_slot,10081,10082,MISSING,No verified SD telemetry record
+telemetry_slot,10128,10129,MISSING,No verified SD telemetry record
+telemetry_slot,10171,10172,MISSING,No verified SD telemetry record
+telemetry_slot,10218,10219,MISSING,No verified SD telemetry record
+telemetry_slot,10261,10262,MISSING,No verified SD telemetry record
+telemetry_slot,10308,10309,MISSING,No verified SD telemetry record
+telemetry_slot,10351,10352,MISSING,No verified SD telemetry record
+telemetry_slot,10398,10399,MISSING,No verified SD telemetry record
+telemetry_slot,10488,10489,MISSING,No verified SD telemetry record
+telemetry_slot,10531,10532,MISSING,No verified SD telemetry record
+telemetry_slot,10578,10579,MISSING,No verified SD telemetry record
+telemetry_slot,10621,10622,MISSING,No verified SD telemetry record
+telemetry_slot,10668,10669,MISSING,No verified SD telemetry record
+telemetry_slot,10711,10712,MISSING,No verified SD telemetry record
+telemetry_slot,10758,10759,MISSING,No verified SD telemetry record
+telemetry_slot,10801,10802,MISSING,No verified SD telemetry record
+telemetry_slot,10848,10849,MISSING,No verified SD telemetry record
+telemetry_slot,10891,10892,MISSING,No verified SD telemetry record
+telemetry_slot,10938,10939,MISSING,No verified SD telemetry record
+telemetry_slot,10981,10982,MISSING,No verified SD telemetry record
+telemetry_slot,11028,11029,MISSING,No verified SD telemetry record
+telemetry_slot,11071,11072,MISSING,No verified SD telemetry record
+telemetry_slot,11118,11119,MISSING,No verified SD telemetry record
+telemetry_slot,11161,11162,MISSING,No verified SD telemetry record
+telemetry_slot,11208,11209,MISSING,No verified SD telemetry record
+telemetry_slot,11251,11252,MISSING,No verified SD telemetry record
+telemetry_slot,11298,11300,MISSING,No verified SD telemetry record
+telemetry_slot,11341,11342,MISSING,No verified SD telemetry record
+telemetry_slot,11388,11390,MISSING,No verified SD telemetry record
+telemetry_slot,11431,11433,MISSING,No verified SD telemetry record
+telemetry_slot,11478,11480,MISSING,No verified SD telemetry record
+telemetry_slot,11521,11523,MISSING,No verified SD telemetry record
+telemetry_slot,11568,11570,MISSING,No verified SD telemetry record
+telemetry_slot,11611,11613,MISSING,No verified SD telemetry record
+telemetry_slot,11658,11660,MISSING,No verified SD telemetry record
+telemetry_slot,11701,11703,MISSING,No verified SD telemetry record
+telemetry_slot,11748,11750,MISSING,No verified SD telemetry record
+telemetry_slot,11791,11793,MISSING,No verified SD telemetry record
+telemetry_slot,11838,11840,MISSING,No verified SD telemetry record
+telemetry_slot,11881,11883,MISSING,No verified SD telemetry record
+telemetry_slot,11928,11930,MISSING,No verified SD telemetry record
+telemetry_slot,11971,11973,MISSING,No verified SD telemetry record
+telemetry_slot,12018,12020,MISSING,No verified SD telemetry record
+telemetry_slot,12061,12063,MISSING,No verified SD telemetry record
+telemetry_slot,12108,12110,MISSING,No verified SD telemetry record
+telemetry_slot,12151,12153,MISSING,No verified SD telemetry record
+telemetry_slot,12198,12200,MISSING,No verified SD telemetry record
+telemetry_slot,12241,12243,MISSING,No verified SD telemetry record
+telemetry_slot,12288,12290,MISSING,No verified SD telemetry record
+telemetry_slot,12331,12333,MISSING,No verified SD telemetry record
+telemetry_slot,12378,12380,MISSING,No verified SD telemetry record
+telemetry_slot,12421,12423,MISSING,No verified SD telemetry record
+telemetry_slot,12468,12470,MISSING,No verified SD telemetry record
+telemetry_slot,12511,12513,MISSING,No verified SD telemetry record
+telemetry_slot,12558,12560,MISSING,No verified SD telemetry record
+telemetry_slot,12601,12603,MISSING,No verified SD telemetry record
+telemetry_slot,12648,12650,MISSING,No verified SD telemetry record
+telemetry_slot,12691,12693,MISSING,No verified SD telemetry record
+telemetry_slot,12738,12740,MISSING,No verified SD telemetry record
+telemetry_slot,12781,12783,MISSING,No verified SD telemetry record
+telemetry_slot,12828,12830,MISSING,No verified SD telemetry record
+telemetry_slot,12871,12873,MISSING,No verified SD telemetry record
+telemetry_slot,12918,12920,MISSING,No verified SD telemetry record
+telemetry_slot,12961,12963,MISSING,No verified SD telemetry record
+telemetry_slot,13008,13010,MISSING,No verified SD telemetry record
+telemetry_slot,13051,13053,MISSING,No verified SD telemetry record
+telemetry_slot,13098,13100,MISSING,No verified SD telemetry record
+telemetry_slot,13141,13143,MISSING,No verified SD telemetry record
+telemetry_slot,13188,13191,MISSING,No verified SD telemetry record
+telemetry_slot,13231,13233,MISSING,No verified SD telemetry record
+telemetry_slot,13278,13281,MISSING,No verified SD telemetry record
+telemetry_slot,13321,13324,MISSING,No verified SD telemetry record
+telemetry_slot,13368,13371,MISSING,No verified SD telemetry record
+telemetry_slot,13458,13461,MISSING,No verified SD telemetry record
+telemetry_slot,13548,13551,MISSING,No verified SD telemetry record
+telemetry_slot,13638,13641,MISSING,No verified SD telemetry record
+telemetry_slot,13728,13731,MISSING,No verified SD telemetry record
+telemetry_slot,13818,13821,MISSING,No verified SD telemetry record
+telemetry_slot,13908,13911,MISSING,No verified SD telemetry record
+telemetry_slot,13998,14001,MISSING,No verified SD telemetry record
+telemetry_slot,14088,14091,MISSING,No verified SD telemetry record
+telemetry_slot,14178,14181,MISSING,No verified SD telemetry record
+telemetry_slot,14268,14271,MISSING,No verified SD telemetry record
+telemetry_slot,14358,14361,MISSING,No verified SD telemetry record
+telemetry_slot,14448,14451,MISSING,No verified SD telemetry record
+telemetry_slot,14538,14541,MISSING,No verified SD telemetry record
+telemetry_slot,14628,14631,MISSING,No verified SD telemetry record
+telemetry_slot,14718,14721,MISSING,No verified SD telemetry record
+telemetry_slot,14808,14811,MISSING,No verified SD telemetry record
+telemetry_slot,14898,14901,MISSING,No verified SD telemetry record
+telemetry_slot,14988,14991,MISSING,No verified SD telemetry record
+telemetry_slot,15078,15081,MISSING,No verified SD telemetry record
+telemetry_slot,15168,15171,MISSING,No verified SD telemetry record
+telemetry_slot,15258,15261,MISSING,No verified SD telemetry record
+telemetry_slot,15348,15351,MISSING,No verified SD telemetry record
+telemetry_slot,15438,15441,MISSING,No verified SD telemetry record
+telemetry_slot,15528,15531,MISSING,No verified SD telemetry record
+telemetry_slot,15618,15621,MISSING,No verified SD telemetry record
+telemetry_slot,15708,15711,MISSING,No verified SD telemetry record
+telemetry_slot,15798,15801,MISSING,No verified SD telemetry record
+telemetry_slot,15888,15891,MISSING,No verified SD telemetry record
+telemetry_slot,15978,15981,MISSING,No verified SD telemetry record
+telemetry_slot,16068,16071,MISSING,No verified SD telemetry record
+telemetry_slot,16158,16161,MISSING,No verified SD telemetry record
+telemetry_slot,16248,16251,MISSING,No verified SD telemetry record
+telemetry_slot,16338,16341,MISSING,No verified SD telemetry record
+telemetry_slot,16428,16431,MISSING,No verified SD telemetry record
+telemetry_slot,16518,16521,MISSING,No verified SD telemetry record
+telemetry_slot,16608,16611,MISSING,No verified SD telemetry record
+telemetry_slot,16698,16701,MISSING,No verified SD telemetry record
+telemetry_slot,16788,16791,MISSING,No verified SD telemetry record
+telemetry_slot,16878,16881,MISSING,No verified SD telemetry record
+telemetry_slot,16968,16971,MISSING,No verified SD telemetry record
+telemetry_slot,17058,17061,MISSING,No verified SD telemetry record
+telemetry_slot,17148,17151,MISSING,No verified SD telemetry record
+telemetry_slot,17238,17241,MISSING,No verified SD telemetry record
+telemetry_slot,17328,17331,MISSING,No verified SD telemetry record
+telemetry_slot,17418,17421,MISSING,No verified SD telemetry record
+telemetry_slot,17508,17511,MISSING,No verified SD telemetry record
+telemetry_slot,17598,17601,MISSING,No verified SD telemetry record
+telemetry_slot,17688,17691,MISSING,No verified SD telemetry record
+telemetry_slot,17778,17781,MISSING,No verified SD telemetry record
+telemetry_slot,17868,17871,MISSING,No verified SD telemetry record
+telemetry_slot,17958,17961,MISSING,No verified SD telemetry record
+telemetry_slot,18048,18051,MISSING,No verified SD telemetry record
+telemetry_slot,18138,18141,MISSING,No verified SD telemetry record
+telemetry_slot,18228,18231,MISSING,No verified SD telemetry record
+telemetry_slot,18318,18321,MISSING,No verified SD telemetry record
+telemetry_slot,18408,18411,MISSING,No verified SD telemetry record
+telemetry_slot,18498,18501,MISSING,No verified SD telemetry record
+telemetry_slot,18588,18591,MISSING,No verified SD telemetry record
+telemetry_slot,18678,18681,MISSING,No verified SD telemetry record
+telemetry_slot,18768,18771,MISSING,No verified SD telemetry record
+telemetry_slot,18858,18861,MISSING,No verified SD telemetry record
+telemetry_slot,18948,18951,MISSING,No verified SD telemetry record
+telemetry_slot,19038,19041,MISSING,No verified SD telemetry record
+telemetry_slot,19128,19131,MISSING,No verified SD telemetry record
+telemetry_slot,19218,19221,MISSING,No verified SD telemetry record
+telemetry_slot,19308,19311,MISSING,No verified SD telemetry record
+telemetry_slot,19398,19401,MISSING,No verified SD telemetry record
+telemetry_slot,19488,19491,MISSING,No verified SD telemetry record
+telemetry_slot,19578,19581,MISSING,No verified SD telemetry record
+telemetry_slot,19668,19671,MISSING,No verified SD telemetry record
+telemetry_slot,19758,19761,MISSING,No verified SD telemetry record
+telemetry_slot,19848,19851,MISSING,No verified SD telemetry record
+telemetry_slot,19938,19941,MISSING,No verified SD telemetry record
+telemetry_slot,20028,20031,MISSING,No verified SD telemetry record
+telemetry_slot,20118,20121,MISSING,No verified SD telemetry record
+telemetry_slot,20208,20211,MISSING,No verified SD telemetry record
+telemetry_slot,20298,20301,MISSING,No verified SD telemetry record
+telemetry_slot,20388,20391,MISSING,No verified SD telemetry record
+telemetry_slot,20478,20481,MISSING,No verified SD telemetry record
+telemetry_slot,20568,20571,MISSING,No verified SD telemetry record
+telemetry_slot,20658,20661,MISSING,No verified SD telemetry record
+telemetry_slot,20748,20751,MISSING,No verified SD telemetry record
+telemetry_slot,20838,20841,MISSING,No verified SD telemetry record
+telemetry_slot,20928,20931,MISSING,No verified SD telemetry record
+telemetry_slot,21018,21021,MISSING,No verified SD telemetry record
+telemetry_slot,21108,21111,MISSING,No verified SD telemetry record
+telemetry_slot,21198,21201,MISSING,No verified SD telemetry record
+telemetry_slot,21288,21291,MISSING,No verified SD telemetry record
+telemetry_slot,21378,21381,MISSING,No verified SD telemetry record
+telemetry_slot,21468,21471,MISSING,No verified SD telemetry record
+telemetry_slot,21558,21561,MISSING,No verified SD telemetry record

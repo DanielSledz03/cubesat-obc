@@ -1,0 +1,2655 @@
+--- a/firmware/stm32-obc/Core/Inc/obc_camera.h
++++ b/firmware/stm32-obc/Core/Inc/obc_camera.h
+@@ -26,6 +26,7 @@
+ extern volatile uint32_t obcCameraSaved,obcCameraFailed,obcCameraOverrun;
+ extern volatile uint32_t obcCameraLastImageId;
+ void OBC_CAMERA_Init(UART_HandleTypeDef *uart);
++void OBC_CAMERA_UartIrq(void);
+ bool OBC_CAMERA_Request(uint32_t now);
+ void OBC_CAMERA_RelayAck(uint8_t cmd,uint8_t txid,uint8_t result,uint8_t actual);
+ void OBC_CAMERA_Process(uint32_t now);
+--- a/firmware/stm32-obc/Core/Inc/obc_imu.h
++++ b/firmware/stm32-obc/Core/Inc/obc_imu.h
+@@ -8,4 +8,8 @@
+ extern volatile uint32_t obcImuErrors;
+ HAL_StatusTypeDef OBC_IMU_Init(I2C_HandleTypeDef *hi2c);
+ bool OBC_IMU_Poll(OBC_ImuSample *sample);
++/* T07 copy only: isolate powered channels for differential measurements. */
++bool OBC_IMU_T07SetChannels(bool accelerometer,bool gyroscope);
++bool OBC_IMU_T07ReadAccelerometer(int16_t out[3]);
++bool OBC_IMU_T07ReadGyroscope(int16_t out[3]);
+ #endif
+--- a/firmware/stm32-obc/Core/Inc/obc_protocol.h
++++ b/firmware/stm32-obc/Core/Inc/obc_protocol.h
+@@ -15,6 +15,7 @@
+ #define OBC_ID_MISSION_TIME 0x132U
+ #define OBC_ID_CAMERA_DIAG  0x133U
+ #define OBC_ID_PHOTO_STATUS 0x134U
++#define OBC_ID_T07_MARKER   0x135U
+ #define OBC_ID_COMMAND      0x400U
+ #define OBC_ID_RESPONSE     0x401U
+ #define OBC_ID_RELAY_REQ    0x410U
+@@ -34,6 +35,19 @@
+ #define OBC_CMD_PING           0x07U
+ #define OBC_CMD_SET_AUTO_PHOTO 0x08U
+ #define OBC_CMD_GET_PHOTO      0x09U
++#define OBC_CMD_T07_SET_PROFILE 0x20U
++#define OBC_CMD_T07_RUN_OPERATION 0x21U
++
++#define OBC_T07_PROFILE_NORMAL   0U
++#define OBC_T07_PROFILE_BASELINE 1U
++#define OBC_T07_OP_ACCEL_READ    1U
++#define OBC_T07_OP_GYRO_READ     2U
++#define OBC_T07_OP_IMU_READ      3U
++#define OBC_T07_OP_CAN_BURST     4U
++#define OBC_T07_OP_EEPROM_READ   5U
++#define OBC_T07_OP_EEPROM_WRITE  6U
++#define OBC_T07_OP_SD_READ       7U
++#define OBC_T07_OP_SD_WRITE      8U
+ #define OBC_RESP_OK         0U
+ #define OBC_RESP_BAD_ARG    1U
+ #define OBC_RESP_UNSUPPORTED 2U
+--- a/firmware/stm32-obc/Core/Inc/obc_sd.h
++++ b/firmware/stm32-obc/Core/Inc/obc_sd.h
+@@ -23,6 +23,8 @@
+ bool OBC_SD_PhotoExists(uint32_t photo_id);
+ bool OBC_SD_PhotoMarkDelivered(uint32_t photo_id);
+ uint16_t OBC_SD_PhotoPendingCount(void);
++/* T07 copy only: repeated read workload for differential power measurement. */
++bool OBC_SD_T07ReadTest(uint32_t bytes);
+ /* Used by diskio glue when FatFs is installed */
+ SD_HandleTypeDef *OBC_SD_HAL(void);
+ #endif
+--- a/firmware/stm32-obc/Core/Src/main.c
++++ b/firmware/stm32-obc/Core/Src/main.c
+@@ -257,11 +257,12 @@
+   hcan1.Init.TimeSeg1 = CAN_BS1_13TQ;
+   hcan1.Init.TimeSeg2 = CAN_BS2_2TQ;
+   hcan1.Init.TimeTriggeredMode = DISABLE;
+-  hcan1.Init.AutoBusOff = DISABLE;
++  hcan1.Init.AutoBusOff = ENABLE;
+   hcan1.Init.AutoWakeUp = DISABLE;
+   hcan1.Init.AutoRetransmission = DISABLE;
+   hcan1.Init.ReceiveFifoLocked = DISABLE;
+-  hcan1.Init.TransmitFifoPriority = DISABLE;
++  /* Keep successive frames with the same CAN ID in submission order. */
++  hcan1.Init.TransmitFifoPriority = ENABLE;
+   if (HAL_CAN_Init(&hcan1) != HAL_OK)
+   {
+     Error_Handler();
+--- a/firmware/stm32-obc/Core/Src/obc_app.c
++++ b/firmware/stm32-obc/Core/Src/obc_app.c
+@@ -15,6 +15,7 @@
+ static OBC_Temperatures temp;
+ static OBC_ImuSample imu;
+ static uint32_t last_ntc,last_imu,last_hb,last_hello,last_status,last_log,last_dump;
++static uint32_t last_mission_time;
+ static uint8_t hb_seq,ntc_seq;
+ static bool dump_active;
+ static uint16_t dump_slot,dump_remaining;
+@@ -24,7 +25,64 @@
+ static uint8_t last_photo_status;
+ static uint16_t last_photo_orbit;
+ static uint32_t last_photo_detail;
++static bool t07_baseline_profile;
+ static uint32_t now_ms(void){return HAL_GetTick();}
++static void t07_marker(uint8_t operation,uint8_t phase,uint8_t status){
++ uint8_t d[8]={OBC_PROTOCOL_VERSION,operation,phase,status,0,0,0,0};
++ OBC_PutLE32(d+4,now_ms());
++ (void)OBC_CAN_Send(OBC_ID_T07_MARKER,d,8U);
++}
++static bool t07_run_operation(uint8_t operation){
++ bool ok=false;t07_marker(operation,1U,0U);
++ switch(operation){
++ case OBC_T07_OP_ACCEL_READ:{
++  int16_t axes[3];ok=OBC_IMU_T07SetChannels(true,false);
++  for(unsigned i=0;i<100U&&ok;i++){ok=OBC_IMU_T07ReadAccelerometer(axes);HAL_Delay(10U);}
++  (void)OBC_IMU_T07SetChannels(false,false);break;
++ }
++ case OBC_T07_OP_GYRO_READ:{
++  int16_t axes[3];ok=OBC_IMU_T07SetChannels(false,true);
++  for(unsigned i=0;i<100U&&ok;i++){ok=OBC_IMU_T07ReadGyroscope(axes);HAL_Delay(10U);}
++  (void)OBC_IMU_T07SetChannels(false,false);break;
++ }
++ case OBC_T07_OP_IMU_READ:{
++  OBC_ImuSample sample={0};unsigned valid=0U;ok=OBC_IMU_T07SetChannels(true,true);
++  for(unsigned i=0;i<100U;i++){if(OBC_IMU_Poll(&sample))valid++;HAL_Delay(10U);}
++  ok=ok&&valid>0U;(void)OBC_IMU_T07SetChannels(false,false);break;
++ }
++ case OBC_T07_OP_CAN_BURST:{
++  uint8_t d[8]={0x54U,0x30U,0x37U,0,0,0,0,0};unsigned sent=0U;
++  for(unsigned i=0;i<128U;i++){d[3]=(uint8_t)i;if(OBC_CAN_Send(OBC_ID_T07_MARKER,d,8U))sent++;HAL_Delay(2U);}
++  ok=sent>=64U;break;
++ }
++ case OBC_T07_OP_EEPROM_READ:{
++  const OBC_EepromInfo *info=OBC_EEPROM_Info();uint8_t record[OBC_EEPROM_RECORD_SIZE];
++  if(info->ready&&info->count){
++   uint16_t slot=(uint16_t)((info->next_slot+OBC_EEPROM_CAPACITY-1U)%OBC_EEPROM_CAPACITY);
++   unsigned valid=0U;for(unsigned i=0;i<100U;i++)if(OBC_EEPROM_ReadSlot(slot,record))valid++;
++   ok=valid==100U;
++  }
++  break;
++ }
++ case OBC_T07_OP_EEPROM_WRITE:{
++  uint8_t payload[8]={'T','0','7','W','R','I','T','E'};
++  /* Exactly one endurance-consuming write per requested operation. */
++  ok=OBC_EEPROM_Append(0xF7U,now_ms(),payload);break;
++ }
++ case OBC_T07_OP_SD_READ:
++  ok=OBC_SD_Start()&&OBC_SD_T07ReadTest(65536U);OBC_SD_Stop();break;
++ case OBC_T07_OP_SD_WRITE:{
++  ok=OBC_SD_Start();
++  if(ok){
++   static const char line[]="T07,SD_WRITE,0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF0123456789ABCDEF\n";
++   for(unsigned i=0;i<32U&&ok;i++)ok=OBC_SD_WriteLog(line);
++  }
++  OBC_SD_Stop();break;
++ }
++ default:ok=false;break;
++ }
++ t07_marker(operation,2U,ok?0U:1U);return ok;
++}
+ static void log_event(uint8_t event,uint32_t value){
+  uint8_t d[8]={0};char line[100];uint32_t now=now_ms();
+  OBC_PutLE32(d,value);d[4]=mission.mode;d[5]=mission.in_contact?1U:0U;
+@@ -118,6 +176,25 @@
+   else if(mission.mode==OBC_MODE_AUTONOMOUS&&value==0U){code=OBC_RESP_BAD_ARG;response=1U;}
+   else if(value==1U&&!OBC_SD_IsReady())code=OBC_RESP_NO_STORAGE;
+   else{mission.auto_photo_enabled=value!=0;response=value;}break;
++ case OBC_CMD_T07_SET_PROFILE:
++  if(value>OBC_T07_PROFILE_BASELINE)code=OBC_RESP_BAD_ARG;
++  else if(value==OBC_T07_PROFILE_BASELINE){
++   OBC_CAMERA_Abort();OBC_SD_Stop();(void)OBC_IMU_T07SetChannels(false,false);t07_baseline_profile=true;
++   OBC_CAN_SetDownlink(true);response=OBC_T07_PROFILE_BASELINE;
++   t07_marker(0U,1U,0U);
++  }else{
++   t07_baseline_profile=false;
++   (void)OBC_IMU_T07SetChannels(true,true);
++   if(mission.mode!=OBC_MODE_SAFE&&!OBC_SD_IsReady())(void)OBC_SD_Start();
++   OBC_CAN_SetDownlink(OBC_Mission_CanDownlink(&mission));response=OBC_T07_PROFILE_NORMAL;
++   t07_marker(0U,2U,0U);
++  }
++  break;
++ case OBC_CMD_T07_RUN_OPERATION:
++  if(!t07_baseline_profile)code=OBC_RESP_BUSY;
++  else if(value<OBC_T07_OP_ACCEL_READ||value>OBC_T07_OP_SD_WRITE)code=OBC_RESP_BAD_ARG;
++  else{bool ok=t07_run_operation((uint8_t)value);code=ok?OBC_RESP_OK:OBC_RESP_NOT_READY;response=value;}
++  break;
+  default:code=OBC_RESP_UNSUPPORTED;break;
+  }
+  OBC_CAN_Response(op,id,code,response);
+@@ -151,15 +228,27 @@
+  OBC_TRANSFER_Init();
+  OBC_CAMERA_Init(camera_uart);
+  last_ntc=last_imu=last_hb=last_hello=last_status=last_log=now;
++ last_mission_time=now-OBC_HEARTBEAT_PERIOD_MS/2U;
+  hb_seq=ntc_seq=0;dump_active=false;event_counter=0;
+  transfer_completed_seen=transfer_errors_seen=0;
+  last_photo_status=0U;last_photo_orbit=0U;last_photo_detail=0U;
++ t07_baseline_profile=false;
+  log_event(OBC_EVENT_BOOT,OBC_EEPROM_Info()->boot_count);
+ }
+ void OBC_APP_Process(void){
+  uint32_t now=now_ms();
+  /* Uplink is always parsed, even during simulated loss of downlink. */
+  OBC_CAN_Poll();
++ if(t07_baseline_profile){
++  /* Minimum board state used by T07.2/T07.3: STM32, command RX and a sparse
++   * heartbeat only. Camera, SD logging, mission tick and periodic IMU/NTC are
++   * deliberately inactive. This is still whole-board power, not MCU-only. */
++  if((uint32_t)(now-last_hb)>=5000U){
++   last_hb=now;uint8_t d[8]={OBC_PROTOCOL_VERSION,mission.mode,0,0,0,0,0,hb_seq++};
++   OBC_PutLE32(d+2,now/1000U);OBC_CAN_Send(OBC_ID_HEARTBEAT,d,8U);
++  }
++  return;
++ }
+  uint8_t action=OBC_Mission_Tick(&mission,now);
+  OBC_CAN_SetDownlink(OBC_Mission_CanDownlink(&mission));
+  if(action&OBC_ACT_CONTACT_OPEN){log_event(OBC_EVENT_CONTACT_OPEN,now);}
+@@ -167,6 +256,9 @@
+  if(action&OBC_ACT_LOW_BATT){log_event(OBC_EVENT_LOW_BATTERY,mission.simulated_battery_mv);OBC_CAMERA_Abort();OBC_SD_Stop();}
+  if(action&OBC_ACT_PHOTO_DUE)request_photo(now);
+  OBC_CAMERA_Process(now);
++ /* Leave the UART consumer time to drain its ring during a camera reply.
++  * FatFs and I2C calls below can block the main loop. */
++ bool camera_rx_active=obcCameraState==CAM_HEADER||obcCameraState==CAM_IMAGE;
+  uint8_t camera_event=OBC_CAMERA_LastEvent();
+  if(camera_event==1){last_photo_status=3U;last_photo_detail=obcCameraLastImageId;log_event(OBC_EVENT_PHOTO_SAVED,obcCameraLastImageId); (void)OBC_TRANSFER_QueuePhoto(obcCameraLastImageId);}
+  if(camera_event==2){last_photo_status=5U;last_photo_detail=OBC_CAMERA_LastError();log_event(OBC_EVENT_PHOTO_ERROR,last_photo_detail);}
+@@ -179,7 +271,7 @@
+    log_event(OBC_EVENT_OVERHEAT,temp.raw_mcu);change_mode(OBC_MODE_SAFE,now);
+   }
+  }
+- if(mission.mode!=OBC_MODE_SAFE&&(uint32_t)(now-last_imu)>=OBC_IMU_PERIOD_MS){
++ if(!camera_rx_active&&mission.mode!=OBC_MODE_SAFE&&(uint32_t)(now-last_imu)>=OBC_IMU_PERIOD_MS){
+   last_imu=now;
+   if(OBC_IMU_Poll(&imu)){
+    send_imu(OBC_ID_ACC,imu.ax,imu.ay,imu.az,imu.sequence);
+@@ -193,16 +285,21 @@
+       ((obcImuState==1)?4U:0U)|(mission.blackout?8U:0U)|
+       ((obcCameraState!=CAM_OFF)?16U:0U);
+   OBC_CAN_Send(OBC_ID_HEARTBEAT,d,8);
++  uint8_t ps[8]={OBC_PROTOCOL_VERSION,last_photo_status,(uint8_t)last_photo_orbit,
++                 (uint8_t)(last_photo_orbit>>8),0,0,0,0};
++  OBC_PutLE32(ps+4,last_photo_detail);OBC_CAN_Send(OBC_ID_PHOTO_STATUS,ps,8);
++ }
++ /* The two IMU frames and heartbeat can fill all three TX mailboxes.
++  * Send the orbit clock on its own schedule and retry a full mailbox. */
++ if(OBC_CAN_DownlinkEnabled()&&(uint32_t)(now-last_mission_time)>=OBC_HEARTBEAT_PERIOD_MS){
+   uint8_t mt[8]={OBC_PROTOCOL_VERSION,0,0,0,0,0,0,0};
+   mt[1]=(mission.in_contact?1U:0U)|(mission.auto_photo_enabled?2U:0U)|
+         (mission.blackout?4U:0U)|((obcCameraState!=CAM_OFF)?8U:0U);
+   OBC_PutLE32(mt+2,OBC_Mission_OrbitNumber(&mission,now));
+   mt[6]=(uint8_t)(OBC_Mission_OrbitElapsed(&mission,now)/1000U);
+   uint16_t pending=OBC_TRANSFER_Pending();mt[7]=(uint8_t)(pending>255U?255U:pending);
+-  OBC_CAN_Send(OBC_ID_MISSION_TIME,mt,8);
+-  uint8_t ps[8]={OBC_PROTOCOL_VERSION,last_photo_status,(uint8_t)last_photo_orbit,
+-                 (uint8_t)(last_photo_orbit>>8),0,0,0,0};
+-  OBC_PutLE32(ps+4,last_photo_detail);OBC_CAN_Send(OBC_ID_PHOTO_STATUS,ps,8);
++  last_mission_time=OBC_CAN_Send(OBC_ID_MISSION_TIME,mt,8)
++                  ?now:now-(OBC_HEARTBEAT_PERIOD_MS-50U);
+  }
+  if((uint32_t)(now-last_hello)>=OBC_HELLO_PERIOD_MS){
+   last_hello=now;static const uint8_t hello[6]={'H','E','L','L','O','!'};
+@@ -219,7 +316,7 @@
+    (uint8_t)obcImuWhoAmI,(uint8_t)obcImuErrors};
+   OBC_CAN_Send(OBC_ID_IMU_STATUS,imu_status,4);
+  }
+- if(OBC_SD_IsReady()&&(uint32_t)(now-last_log)>=OBC_LOG_PERIOD_MS){
++ if(!camera_rx_active&&OBC_SD_IsReady()&&(uint32_t)(now-last_log)>=OBC_LOG_PERIOD_MS){
+   last_log=now;
+   char line[148];
+   snprintf(line,sizeof(line),"T,%lu,%u,%u,%u,%u,%d,%d,%d,%d,%d,%d,%u,%u\n",
+@@ -229,8 +326,10 @@
+   (unsigned)mission.mode,(unsigned)mission.in_contact);
+   if(!OBC_SD_WriteLog(line)){log_event(OBC_EVENT_SD_ERROR,OBC_SD_ErrorCount());}
+  }
+- process_dump(now);
+- OBC_TRANSFER_Process(now,OBC_Mission_CanDownlink(&mission));
++ if(!camera_rx_active){
++  process_dump(now);
++  OBC_TRANSFER_Process(now,OBC_Mission_CanDownlink(&mission));
++ }
+  uint32_t tx_done=OBC_TRANSFER_Completed(),tx_errors=OBC_TRANSFER_Errors();
+  if(tx_done!=transfer_completed_seen){transfer_completed_seen=tx_done;last_photo_status=4U;last_photo_detail=OBC_TRANSFER_LastCompletedPhoto();log_event(OBC_EVENT_PHOTO_TX_DONE,last_photo_detail);}
+  if(tx_errors!=transfer_errors_seen){transfer_errors_seen=tx_errors;log_event(OBC_EVENT_PHOTO_TX_ERROR,tx_errors);}
+--- a/firmware/stm32-obc/Core/Src/obc_camera.c
++++ b/firmware/stm32-obc/Core/Src/obc_camera.c
+@@ -9,7 +9,7 @@
+ #include <stdio.h>
+ #include <string.h>
+ 
+-#define RING_SIZE 2048U
++#define RING_SIZE 8192U
+ #define LINE_SIZE 96U
+ #define MAX_JPEG_SIZE (256UL * 1024UL)
+ #define CAMERA_BOOT_MS 2000U
+@@ -21,7 +21,6 @@
+ static volatile uint8_t rx_ring[RING_SIZE];
+ static volatile uint16_t rx_head,rx_tail;
+ static volatile uint32_t uart_faults,last_uart_error;
+-static uint8_t rx_byte;
+ static uint8_t transaction_id;
+ static uint32_t state_ms,file_id,camera_image_id,image_size,image_received;
+ static uint32_t image_crc_expected,image_crc,block_crc_expected,block_crc;
+@@ -32,6 +31,8 @@
+ static bool image_open;
+ /* 0=boot delay, 1=wait PONG, 2=wait PHOTO/DATA/PERF/END line. */
+ static uint8_t phase;
++static uint32_t powerdown_last_retry;
++static bool powerdown_timeout_reported;
+ 
+ volatile OBC_CameraState obcCameraState=CAM_OFF;
+ volatile uint32_t obcCameraSaved=0,obcCameraFailed=0,obcCameraOverrun=0;
+@@ -45,24 +46,27 @@
+  if(rx_head==rx_tail)return false;
+  *p=rx_ring[rx_tail];rx_tail=(uint16_t)((rx_tail+1U)%RING_SIZE);return true;
+ }
+-void HAL_UART_RxCpltCallback(UART_HandleTypeDef *huart){
+- if(huart==camera_uart){
+-  uint16_t next=(uint16_t)((rx_head+1U)%RING_SIZE);
+-  if(next==rx_tail){obcCameraOverrun++;uart_faults++;last_uart_error=0U;}
+-  else {rx_ring[rx_head]=rx_byte;rx_head=next;}
+-  (void)HAL_UART_Receive_IT(camera_uart,&rx_byte,1);
+- }
+-}
+-void HAL_UART_ErrorCallback(UART_HandleTypeDef *huart){
+- if(huart==camera_uart){
+-  last_uart_error=HAL_UART_GetError(huart);uart_faults++;obcCameraOverrun++;
+-  (void)HAL_UART_Receive_IT(camera_uart,&rx_byte,1);
+- }
++void OBC_CAMERA_UartIrq(void){
++ if(!camera_uart)return;
++ USART_TypeDef *uart=camera_uart->Instance;
++ uint32_t status=uart->ISR;
++ uint32_t errors=status&(USART_ISR_PE|USART_ISR_FE|USART_ISR_NE|USART_ISR_ORE);
++ bool receiving=obcCameraState>=CAM_HEADER&&obcCameraState<=CAM_CRC;
++ if(errors){
++  /* USART error flags share bit positions with their ICR clear flags. */
++  uart->ICR=errors;
++  if(receiving){last_uart_error=errors;uart_faults++;obcCameraOverrun++;}
++ }
++ if(!(status&USART_ISR_RXNE))return;
++ uint8_t byte=(uint8_t)uart->RDR;
++ if(!receiving||errors)return;
++ uint16_t next=(uint16_t)((rx_head+1U)%RING_SIZE);
++ if(next==rx_tail){obcCameraOverrun++;uart_faults++;last_uart_error=0U;}
++ else{rx_ring[rx_head]=byte;rx_head=next;}
+ }
+ void OBC_CAMERA_Init(UART_HandleTypeDef *uart){
+  camera_uart=uart;rx_head=rx_tail=0;line_length=0;uart_faults=0;last_uart_error=0;
+  image_open=false;last_error=0;obcCameraState=CAM_OFF;
+- if(camera_uart)(void)HAL_UART_Receive_IT(camera_uart,&rx_byte,1);
+ }
+ uint32_t OBC_CAMERA_LastError(void){return last_error;}
+ static uint32_t crc32_step(uint32_t crc,uint8_t byte){
+@@ -72,6 +76,15 @@
+ }
+ static bool send_text(const char *text){
+  return camera_uart&&HAL_UART_Transmit(camera_uart,(uint8_t*)text,(uint16_t)strlen(text),250U)==HAL_OK;
++}
++static void restart_rx(void){
++ CLEAR_BIT(camera_uart->Instance->CR1,USART_CR1_RXNEIE);
++ CLEAR_BIT(camera_uart->Instance->CR3,USART_CR3_EIE);
++ __HAL_UART_CLEAR_FLAG(camera_uart,UART_CLEAR_PEF|UART_CLEAR_FEF|UART_CLEAR_NEF|UART_CLEAR_OREF);
++ __HAL_UART_SEND_REQ(camera_uart,UART_RXDATA_FLUSH_REQUEST);
++ rx_head=rx_tail=0;line_length=0;uart_faults=0;last_uart_error=0;
++ SET_BIT(camera_uart->Instance->CR3,USART_CR3_EIE);
++ SET_BIT(camera_uart->Instance->CR1,USART_CR1_RXNEIE);
+ }
+ static void fail_detail(uint32_t now,OBC_CameraError reason,uint8_t detail){
+  OBC_CameraState failed_state=obcCameraState;
+@@ -81,6 +94,7 @@
+  last_error=((uint32_t)transaction_id<<24)|((uint32_t)failed_state<<16)|
+             ((uint32_t)detail<<8)|(uint32_t)reason;
+  /* Power-off request has priority over optional diagnostic traffic. */
++ powerdown_last_retry=HAL_GetTick();powerdown_timeout_reported=false;
+  (void)OBC_CAN_RelayPower(transaction_id,false);
+  diagnostic(CAM_DIAG_ERROR,1U,(uint8_t)reason,last_error);
+  obcCameraState=CAM_ERROR;
+@@ -122,6 +136,7 @@
+   image_open=false;fail_detail(now,CAM_ERR_SD_END,(uint8_t)OBC_SD_LastResult());return;
+  }
+  image_open=false;obcCameraLastImageId=file_id;obcCameraSaved++;last_event=1;
++ powerdown_last_retry=HAL_GetTick();powerdown_timeout_reported=false;
+  (void)OBC_CAN_RelayPower(transaction_id,false);
+  diagnostic(CAM_DIAG_POWERDOWN,0U,0U,file_id);
+  obcCameraState=CAM_POWERDOWN;state_ms=now;
+@@ -192,12 +207,17 @@
+  fail(now,CAM_ERR_PROTOCOL);return false;
+ }
+ void OBC_CAMERA_Process(uint32_t now){
++ now=HAL_GetTick();
+  if(obcCameraState==CAM_OFF)return;
+  if(obcCameraState==CAM_POWERDOWN||obcCameraState==CAM_ERROR){
+-  if((uint32_t)(now-state_ms)>RELAY_TIMEOUT_MS){
++  if((uint32_t)(now-powerdown_last_retry)>=500U){
++   powerdown_last_retry=now;
++   (void)OBC_CAN_RelayPower(transaction_id,false);
++  }
++  if(!powerdown_timeout_reported&&(uint32_t)(now-state_ms)>RELAY_TIMEOUT_MS){
++   powerdown_timeout_reported=true;
+    uint32_t detail=((uint32_t)transaction_id<<24)|((uint32_t)obcCameraState<<16)|CAM_ERR_POWERDOWN_TIMEOUT;
+    diagnostic(CAM_DIAG_ERROR,1U,CAM_ERR_POWERDOWN_TIMEOUT,detail);
+-   obcCameraState=CAM_OFF;
+   }
+   return;
+  }
+@@ -210,10 +230,11 @@
+    /* Power-up transitions can generate FE/NE/ORE or boot text. They are not a
+     * capture error: discard them only after the full ESP32-S3 boot interval. */
+    uint32_t boot_faults=uart_faults;
+-   rx_tail=rx_head;line_length=0;uart_faults=0;last_uart_error=0;
++   obcCameraState=CAM_HEADER;phase=1U;
++   restart_rx();
+    if(!send_text("PING\n")){fail(now,CAM_ERR_UART_TX);return;}
+    diagnostic(CAM_DIAG_PING,0U,0U,((boot_faults&0xFFFFU)<<16)|((now-state_ms)&0xFFFFU));
+-   phase=1U;obcCameraState=CAM_HEADER;state_ms=HAL_GetTick();
++   state_ms=HAL_GetTick();
+   }
+   return;
+  }
+@@ -226,7 +247,7 @@
+  if((uint32_t)(now-state_ms)>timeout){fail(now,CAM_ERR_REPLY_TIMEOUT);return;}
+  uint8_t b;unsigned budget=768U;
+  while(budget--&&get_byte(&b)){
+-  state_ms=now;
++  now=HAL_GetTick();state_ms=now;
+   if(obcCameraState==CAM_IMAGE){
+    image_chunk[block_received++]=b;block_crc=crc32_step(block_crc,b);image_crc=crc32_step(image_crc,b);
+    if(block_received==block_length){
+--- a/firmware/stm32-obc/Core/Src/obc_eeprom.c
++++ b/firmware/stm32-obc/Core/Src/obc_eeprom.c
+@@ -6,6 +6,7 @@
+ static I2C_HandleTypeDef *e_bus;
+ static OBC_EepromInfo info;
+ static uint16_t i2caddr;
++volatile uint32_t obcEepromWriteDiag[5];
+ static uint16_t crc16(const uint8_t *p,unsigned len){
+  uint16_t c=0xFFFFU;
+  while(len--){c^=(uint16_t)(*p++)<<8;for(unsigned b=0;b<8;b++)c=(uint16_t)((c&0x8000U)?((c<<1)^0x1021U):(c<<1));}
+@@ -59,11 +60,39 @@
+  if(payload)memcpy(r+16,payload,8);else memset(r+16,0,8);
+  uint16_t crc=crc16(r,24);r[24]=(uint8_t)crc;r[25]=(uint8_t)(crc>>8);
+  uint16_t offset=(uint16_t)(EEPROM_DATA_START+info.next_slot*32U);
++ obcEepromWriteDiag[0]=1U;
++ obcEepromWriteDiag[3]=i2caddr>>1;
++ obcEepromWriteDiag[4]=offset;
+  HAL_GPIO_WritePin(EEPROM_WP_GPIO_Port,EEPROM_WP_Pin,GPIO_PIN_RESET);
+  HAL_StatusTypeDef s=HAL_I2C_Mem_Write(e_bus,i2caddr,offset,I2C_MEMADD_SIZE_16BIT,r,32,100);
+- if(s==HAL_OK)s=HAL_I2C_IsDeviceReady(e_bus,i2caddr,20,10);
++ if(s==HAL_OK){
++  obcEepromWriteDiag[0]=2U;
++  /* Match the autonomous firmware: let the write cycle finish before
++   * probing again on separate I2C transactions. */
++  HAL_Delay(6U);
++  for(unsigned attempt=0;attempt<3U;attempt++){
++   s=HAL_I2C_IsDeviceReady(e_bus,i2caddr,1U,10U);
++   if(s==HAL_OK)break;
++   if(attempt<2U)HAL_Delay(1U);
++  }
++ }
+  HAL_GPIO_WritePin(EEPROM_WP_GPIO_Port,EEPROM_WP_Pin,GPIO_PIN_SET);
++ obcEepromWriteDiag[1]=s;
++ obcEepromWriteDiag[2]=HAL_I2C_GetError(e_bus);
+  if(s!=HAL_OK){info.failures++;return false;}
++ uint8_t verify[OBC_EEPROM_RECORD_SIZE];
++ obcEepromWriteDiag[0]=3U;
++ if(!read_bytes(offset,verify,sizeof(verify))){
++  obcEepromWriteDiag[2]=HAL_I2C_GetError(e_bus);
++  info.failures++;
++  return false;
++ }
++ if(memcmp(r,verify,sizeof(r))!=0){
++  obcEepromWriteDiag[0]=4U;
++  info.failures++;
++  return false;
++ }
++ obcEepromWriteDiag[0]=5U;
+  info.seq++;info.next_slot=(uint16_t)((info.next_slot+1U)%OBC_EEPROM_CAPACITY);
+  if(info.count<OBC_EEPROM_CAPACITY)info.count++;
+  return true;
+--- a/firmware/stm32-obc/Core/Src/obc_imu.c
++++ b/firmware/stm32-obc/Core/Src/obc_imu.c
+@@ -8,6 +8,7 @@
+ #define CTRL9_XL 0x18U
+ #define STATUS_REG 0x1EU
+ #define OUTX_L_G 0x22U
++#define OUTX_L_A 0x28U
+ volatile uint8_t obcImuState=0,obcImuAddress=0,obcImuWhoAmI=0;
+ volatile uint32_t obcImuErrors=0;
+ static I2C_HandleTypeDef *bus;
+@@ -50,3 +51,16 @@
+  s->sequence++;s->samples++;s->valid=true;
+  return true;
+ }
++bool OBC_IMU_T07SetChannels(bool accelerometer,bool gyroscope){
++ if(obcImuState!=1||!bus)return false;
++ if(wr(CTRL1_XL,accelerometer?0x40U:0x00U)!=HAL_OK||
++    wr(CTRL2_G,gyroscope?0x40U:0x00U)!=HAL_OK){obcImuErrors++;return false;}
++ if(accelerometer||gyroscope)HAL_Delay(20U);
++ return true;
++}
++static bool t07_read_axes(uint8_t reg,int16_t out[3]){
++ uint8_t bytes[6];if(!out||rd(reg,bytes,sizeof(bytes))!=HAL_OK){obcImuErrors++;return false;}
++ out[0]=raw16(bytes);out[1]=raw16(bytes+2);out[2]=raw16(bytes+4);return true;
++}
++bool OBC_IMU_T07ReadAccelerometer(int16_t out[3]){return t07_read_axes(OUTX_L_A,out);}
++bool OBC_IMU_T07ReadGyroscope(int16_t out[3]){return t07_read_axes(OUTX_L_G,out);}
+--- a/firmware/stm32-obc/Core/Src/obc_sd.c
++++ b/firmware/stm32-obc/Core/Src/obc_sd.c
+@@ -12,6 +12,9 @@
+ static uint32_t last_result=0;
+ static uint16_t photo_pending=0;
+ #if OBC_ENABLE_FATFS
++/* Rebuilt at mount so image allocation and delivery can advance by ID. */
++static uint32_t next_photo_id=1U;
++static uint32_t pending_hint=1U;
+ static FATFS fs;
+ static FIL logfile,image,photo_tx;
+ static bool photo_tx_open=false;
+@@ -46,15 +49,21 @@
+  snprintf(path,sizeof(path),"0:P%06lu.OK",(unsigned long)photo_id);
+  return f_stat(path,&info)==FR_OK;
+ }
+-static void recount_pending(void){
+- DIR dir;FILINFO info;photo_pending=0;
++static void rebuild_photo_index(void){
++ DIR dir;FILINFO info;
++ photo_pending=0;next_photo_id=1U;pending_hint=0U;
+  if(f_opendir(&dir,"0:")!=FR_OK)return;
+  while(f_readdir(&dir,&info)==FR_OK&&info.fname[0]){
+   uint32_t id=0;
+-  if(!(info.fattrib&AM_DIR)&&photo_name_id(info.fname,&id)&&!delivered_marker(id)&&photo_pending<UINT16_MAX)
+-   photo_pending++;
++  if((info.fattrib&AM_DIR)||!photo_name_id(info.fname,&id))continue;
++  if(id>=next_photo_id)next_photo_id=id+1U;
++  if(!delivered_marker(id)){
++   if(photo_pending<UINT16_MAX)photo_pending++;
++   if(!pending_hint||id<pending_hint)pending_hint=id;
++  }
+  }
+  (void)f_closedir(&dir);
++ if(!pending_hint)pending_hint=next_photo_id;
+ }
+ #endif
+ bool OBC_SD_Start(void){
+@@ -95,7 +104,7 @@
+  obc_sd_diag[0]=7;
+  obc_sd_diag[1]=0;
+  obc_sd_diag[2]=0;
+- ready=true;recount_pending();return true;
++ ready=true;rebuild_photo_index();return true;
+ fail:
+  obc_sd_diag[2]=card->ErrorCode;
+  errors++;
+@@ -130,17 +139,23 @@
+ #else
+  if(!ready||imageopen||!fileid){last_result=(1U<<8)|FR_INVALID_OBJECT;return false;}
+  FILINFO fi;
+- for(uint32_t n=1;n<999999U;n++){
++ for(uint32_t n=next_photo_id;n<999999U;n++){
+   /* Write to an 8.3 temporary name. Only a fully verified JPEG becomes JPG. */
+   snprintf(image_final_path,sizeof(image_final_path),"0:P%06lu.JPG",(unsigned long)n);
+   snprintf(image_temp_path,sizeof(image_temp_path),"0:P%06lu.TMP",(unsigned long)n);
+   FRESULT stat_result=f_stat(image_final_path,&fi);last_result=(1U<<8)|(uint32_t)stat_result;
+   if(stat_result==FR_NO_FILE){
+-   if(f_stat(image_temp_path,&fi)==FR_OK)(void)f_unlink(image_temp_path);
++   FRESULT temp_result=f_stat(image_temp_path,&fi);
++   if(temp_result==FR_OK){
++    temp_result=f_unlink(image_temp_path);
++    if(temp_result!=FR_OK){last_result=(6U<<8)|(uint32_t)temp_result;errors++;return false;}
++   }else if(temp_result!=FR_NO_FILE){
++    last_result=(1U<<8)|(uint32_t)temp_result;errors++;return false;
++   }
+    FRESULT open_result=f_open(&image,image_temp_path,FA_CREATE_NEW|FA_WRITE);
+    last_result=(2U<<8)|(uint32_t)open_result;
+    if(open_result!=FR_OK){errors++;return false;}
+-   imageopen=true;*fileid=n;last_result=0;return true;
++   imageopen=true;*fileid=n;next_photo_id=n;last_result=0;return true;
+   }
+   if(stat_result!=FR_OK){errors++;return false;}
+  }
+@@ -180,6 +195,8 @@
+  last_result=(7U<<8)|(uint32_t)renamed;
+  if(renamed!=FR_OK){(void)f_unlink(image_temp_path);errors++;return false;}
+  if(photo_pending<UINT16_MAX)photo_pending++;
++ if(pending_hint>next_photo_id)pending_hint=next_photo_id;
++ next_photo_id++;
+  last_result=0;return true;
+ #endif
+ }
+@@ -213,6 +230,31 @@
+ }
+ 
+ uint16_t OBC_SD_PhotoPendingCount(void){return photo_pending;}
++bool OBC_SD_T07ReadTest(uint32_t bytes){
++#if !OBC_ENABLE_FATFS
++ (void)bytes;return false;
++#else
++ if(!ready||bytes==0U)return false;
++ FIL test;UINT n=0;uint8_t block[512];
++ if(f_open(&test,"0:S1LOG.CSV",FA_READ)!=FR_OK)return false;
++ uint32_t done=0;bool ok=true;
++ while(done<bytes){
++  UINT want=(UINT)((bytes-done)>sizeof(block)?sizeof(block):(bytes-done));
++  FRESULT r=f_read(&test,block,want,&n);
++  if(r!=FR_OK){ok=false;break;}
++  if(n==0U){
++   if(f_lseek(&test,0U)!=FR_OK){ok=false;break;}
++   /* Empty files have no measurable read workload. */
++   if(f_size(&test)==0U){ok=false;break;}
++   continue;
++  }
++  done+=n;
++ }
++ (void)f_close(&test);
++ if(!ok)errors++;
++ return ok;
++#endif
++}
+ bool OBC_SD_PhotoIsPending(uint32_t photo_id){
+ #if !OBC_ENABLE_FATFS
+  (void)photo_id;return false;
+@@ -236,15 +278,14 @@
+  (void)photo_id;return false;
+ #else
+  if(!ready||!photo_id||photo_pending==0U)return false;
+- DIR dir;FILINFO info;uint32_t best=0;
+- if(f_opendir(&dir,"0:")!=FR_OK)return false;
+- while(f_readdir(&dir,&info)==FR_OK&&info.fname[0]){
+-  uint32_t id=0;
+-  if(!(info.fattrib&AM_DIR)&&photo_name_id(info.fname,&id)&&!delivered_marker(id)&&(!best||id<best))best=id;
+- }
+- (void)f_closedir(&dir);
+- if(!best){photo_pending=0;return false;}
+- *photo_id=best;return true;
++ for(uint32_t id=pending_hint;id<next_photo_id;id++){
++  if(OBC_SD_PhotoIsPending(id)){
++   pending_hint=id;
++   *photo_id=id;
++   return true;
++  }
++ }
++ return false;
+ #endif
+ }
+ bool OBC_SD_PhotoMarkDelivered(uint32_t photo_id){
+@@ -264,6 +305,7 @@
+  FRESULT closed=f_close(&marker);
+  if(result!=FR_OK||closed!=FR_OK||written!=sizeof(record)){(void)f_unlink(path);errors++;return false;}
+  if(photo_pending>0U)photo_pending--;
++ if(photo_id==pending_hint&&pending_hint<next_photo_id)pending_hint++;
+  return true;
+ #endif
+ }
+--- a/firmware/stm32-obc/Core/Src/stm32l4xx_it.c
++++ b/firmware/stm32-obc/Core/Src/stm32l4xx_it.c
+@@ -20,6 +20,7 @@
+ /* Includes ------------------------------------------------------------------*/
+ #include "main.h"
+ #include "stm32l4xx_it.h"
++#include "obc_camera.h"
+ /* Private includes ----------------------------------------------------------*/
+ /* USER CODE BEGIN Includes */
+ /* USER CODE END Includes */
+@@ -72,8 +73,7 @@
+ /******************************************************************************/
+ 
+ /* USER CODE BEGIN 1 */
+-extern UART_HandleTypeDef huart1;
+-void USART1_IRQHandler(void) { HAL_UART_IRQHandler(&huart1); }
++void USART1_IRQHandler(void) { OBC_CAMERA_UartIrq(); }
+ void SysTick_Handler(void) { HAL_IncTick(); }
+ 
+ 
+--- /dev/null
++++ b/firmware/esp32-can-gateway/src/ina226_meter.cpp
+@@ -0,0 +1,395 @@
++#include "ina226_meter.h"
++
++#include <Wire.h>
++
++namespace t07 {
++namespace {
++
++constexpr int SDA_PIN = 21;
++constexpr int SCL_PIN = 22;
++// Diagnostic profile: keep the bus at standard-mode speed to tolerate long
++// jumpers and marginal pull-ups on the bench setup.
++constexpr uint32_t I2C_HZ = 100000;
++constexpr uint32_t SAMPLE_HZ = 200;
++constexpr uint32_t SAMPLE_PERIOD_US = 1000000UL / SAMPLE_HZ;
++constexpr float SHUNT_OHM = 0.1f;
++constexpr int32_t CURRENT_LSB_UA = 25;
++constexpr uint16_t CALIBRATION = 2048;  // 0.00512 / (25 uA * 0.1 ohm)
++constexpr int32_t RANGE_UA = 819175;
++constexpr int16_t SATURATION_RAW = 32760;
++
++constexpr uint8_t REG_CONFIG = 0x00;
++constexpr uint8_t REG_SHUNT = 0x01;
++constexpr uint8_t REG_BUS = 0x02;
++constexpr uint8_t REG_POWER = 0x03;
++constexpr uint8_t REG_CURRENT = 0x04;
++constexpr uint8_t REG_CALIBRATION = 0x05;
++constexpr uint8_t REG_MASK_ENABLE = 0x06;
++constexpr uint8_t REG_MANUFACTURER = 0xFE;
++constexpr uint8_t REG_DIE_ID = 0xFF;
++
++// AVG=1, VBUSCT=140 us, VSHCT=140 us, continuous shunt+bus.
++constexpr uint16_t CONFIG_140US_CONTINUOUS = 0x4007;
++
++bool present = false;
++uint8_t address = 0;
++uint8_t foundDevices = 0;
++uint32_t sequence = 0;
++uint32_t nextSampleUs = 0;
++uint32_t missedDeadlines = 0;
++int32_t currentOffsetUa = 0;
++const char *diagnosticState = "not_scanned";
++uint32_t scanSequence = 0;
++uint32_t samplingWindowStartUs = 0;
++uint32_t samplingWindowAttempts = 0;
++uint32_t samplingWindowSuccesses = 0;
++uint32_t actualSampleMillihz = 0;
++uint8_t lastTxCode = 0;
++uint8_t lastRxCount = 0;
++
++struct Read16Result {
++  uint8_t txCode;
++  uint8_t received;
++  uint8_t rawHigh;
++  uint8_t rawLow;
++  uint16_t valueBigEndian;
++
++  bool ok() const { return txCode == 0U && received == 2U; }
++};
++
++const char *txCodeName(uint8_t code) {
++  switch (code) {
++    case 0: return "ok";
++    case 1: return "data_too_long";
++    case 2: return "nack_address";
++    case 3: return "nack_data";
++    case 4: return "other_error";
++    case 5: return "timeout";
++    default: return "unknown";
++  }
++}
++
++Read16Result read16At(uint8_t deviceAddress, uint8_t reg) {
++  Read16Result result = {};
++  Wire.beginTransmission(deviceAddress);
++  Wire.write(reg);
++  result.txCode = Wire.endTransmission(false);
++  if (result.txCode != 0U) return result;
++
++  result.received = static_cast<uint8_t>(
++      Wire.requestFrom(static_cast<int>(deviceAddress), 2));
++  if (result.received > 0U && Wire.available()) {
++    result.rawHigh = static_cast<uint8_t>(Wire.read());
++  }
++  if (result.received > 1U && Wire.available()) {
++    result.rawLow = static_cast<uint8_t>(Wire.read());
++  }
++  while (Wire.available()) Wire.read();
++  if (result.received == 2U) {
++    // INA226 transmits every 16-bit register MSB first (big endian).
++    result.valueBigEndian =
++        (static_cast<uint16_t>(result.rawHigh) << 8) | result.rawLow;
++  }
++  return result;
++}
++
++uint8_t write16(uint8_t reg, uint16_t value) {
++  Wire.beginTransmission(address);
++  Wire.write(reg);
++  Wire.write(static_cast<uint8_t>(value >> 8));
++  Wire.write(static_cast<uint8_t>(value));
++  lastTxCode = Wire.endTransmission();
++  return lastTxCode;
++}
++
++bool read16(uint8_t reg, uint16_t &value) {
++  const Read16Result result = read16At(address, reg);
++  lastTxCode = result.txCode;
++  lastRxCount = result.received;
++  if (!result.ok()) return false;
++  value = result.valueBigEndian;
++  return true;
++}
++
++bool readSample(int16_t &shuntRaw, uint16_t &busRaw, int16_t &currentRaw,
++                uint16_t &powerRaw, uint16_t &mask) {
++  uint16_t shunt = 0, current = 0;
++  return read16(REG_SHUNT, shunt) && read16(REG_BUS, busRaw) &&
++         read16(REG_CURRENT, current) && read16(REG_POWER, powerRaw) &&
++         read16(REG_MASK_ENABLE, mask) &&
++         ((shuntRaw = static_cast<int16_t>(shunt)),
++          (currentRaw = static_cast<int16_t>(current)), true);
++}
++
++void emitInfo(const char *state, uint16_t manufacturer = 0, uint16_t die = 0) {
++  diagnosticState = state;
++  Serial.printf(
++      "{\"type\":\"ina226_info\",\"state\":\"%s\",\"address\":%u,"
++      "\"address_hex\":\"0x%02X\",\"sda_gpio\":21,\"scl_gpio\":22,"
++      "\"i2c_hz\":%lu,\"sample_hz\":%lu,\"shunt_ohm\":0.1,"
++      "\"current_lsb_uA\":25,\"calibration\":2048,\"range_mA\":819.175,"
++      "\"manufacturer_id\":%u,\"die_id\":%u,\"found_devices\":%u,"
++      "\"scan_id\":%lu,\"last_tx_code\":%u,\"last_tx_error\":\"%s\","
++      "\"last_rx_count\":%u}\n",
++      state, static_cast<unsigned>(address), static_cast<unsigned>(address),
++      static_cast<unsigned long>(I2C_HZ),
++      static_cast<unsigned long>(SAMPLE_HZ), static_cast<unsigned>(manufacturer),
++      static_cast<unsigned>(die), static_cast<unsigned>(foundDevices),
++      static_cast<unsigned long>(scanSequence), static_cast<unsigned>(lastTxCode),
++      txCodeName(lastTxCode), static_cast<unsigned>(lastRxCount));
++}
++
++void emitRegisterDiagnostic(uint8_t deviceAddress, uint8_t reg,
++                            const Read16Result &result) {
++  const uint16_t littleEndian =
++      (static_cast<uint16_t>(result.rawLow) << 8) | result.rawHigh;
++  Serial.printf(
++      "{\"type\":\"i2c_register_diag\",\"scan_id\":%lu,"
++      "\"address\":%u,\"address_hex\":\"0x%02X\",\"register\":%u,"
++      "\"register_hex\":\"0x%02X\",\"tx_code\":%u,"
++      "\"tx_error\":\"%s\",\"rx_expected\":2,\"rx_count\":%u,"
++      "\"raw_high\":%u,\"raw_low\":%u,\"raw_hex\":\"%02X %02X\","
++      "\"value_be\":%u,\"value_be_hex\":\"0x%04X\","
++      "\"value_le\":%u,\"byte_order\":\"msb_first\",\"ok\":%s}\n",
++      static_cast<unsigned long>(scanSequence), static_cast<unsigned>(deviceAddress),
++      static_cast<unsigned>(deviceAddress), static_cast<unsigned>(reg),
++      static_cast<unsigned>(reg), static_cast<unsigned>(result.txCode),
++      txCodeName(result.txCode), static_cast<unsigned>(result.received),
++      static_cast<unsigned>(result.rawHigh), static_cast<unsigned>(result.rawLow),
++      static_cast<unsigned>(result.rawHigh), static_cast<unsigned>(result.rawLow),
++      static_cast<unsigned>(result.valueBigEndian),
++      static_cast<unsigned>(result.valueBigEndian), static_cast<unsigned>(littleEndian),
++      result.ok() ? "true" : "false");
++}
++
++void resetSamplingWindow() {
++  samplingWindowStartUs = micros();
++  samplingWindowAttempts = 0;
++  samplingWindowSuccesses = 0;
++  actualSampleMillihz = 0;
++}
++
++void updateSamplingRate(uint32_t now, bool success) {
++  ++samplingWindowAttempts;
++  if (success) ++samplingWindowSuccesses;
++  const uint32_t elapsed = now - samplingWindowStartUs;
++  if (elapsed < 1000000UL) return;
++  actualSampleMillihz = elapsed == 0U ? 0U : static_cast<uint32_t>(
++      (static_cast<uint64_t>(samplingWindowSuccesses) * 1000000000ULL) / elapsed);
++  Serial.printf(
++      "{\"type\":\"ina226_sampling\",\"target_hz\":%lu,"
++      "\"actual_millihz\":%lu,\"actual_hz\":%.3f,\"window_us\":%lu,"
++      "\"attempts\":%lu,\"successful_samples\":%lu,\"read_errors\":%lu}\n",
++      static_cast<unsigned long>(SAMPLE_HZ),
++      static_cast<unsigned long>(actualSampleMillihz),
++      static_cast<double>(actualSampleMillihz) / 1000.0,
++      static_cast<unsigned long>(elapsed),
++      static_cast<unsigned long>(samplingWindowAttempts),
++      static_cast<unsigned long>(samplingWindowSuccesses),
++      static_cast<unsigned long>(samplingWindowAttempts - samplingWindowSuccesses));
++  samplingWindowStartUs = now;
++  samplingWindowAttempts = 0;
++  samplingWindowSuccesses = 0;
++}
++
++}  // namespace
++
++void ina226Begin() {
++  Wire.begin(SDA_PIN, SCL_PIN, I2C_HZ);
++  Wire.setClock(I2C_HZ);
++  Wire.setTimeOut(5);
++  ina226Rescan();
++}
++
++void ina226Rescan() {
++  present = false;  // Measurement remains blocked until all checks pass again.
++  address = 0;
++  foundDevices = 0;
++  currentOffsetUa = 0;
++  lastTxCode = 0;
++  lastRxCount = 0;
++  ++scanSequence;
++  diagnosticState = "scanning";
++  Wire.setClock(I2C_HZ);
++  Serial.printf(
++      "{\"type\":\"i2c_scan_start\",\"scan_id\":%lu,"
++      "\"first_address\":8,\"last_address\":119,\"i2c_hz\":%lu}\n",
++      static_cast<unsigned long>(scanSequence), static_cast<unsigned long>(I2C_HZ));
++
++  uint8_t inaCandidates = 0;
++  uint8_t selectedAddress = 0;
++  uint16_t selectedManufacturer = 0;
++  uint16_t selectedDie = 0;
++  uint8_t readableIdPairs = 0;
++  for (uint8_t candidate = 0x08; candidate <= 0x77; ++candidate) {
++    Wire.beginTransmission(candidate);
++    const uint8_t probeCode = Wire.endTransmission();
++    if (probeCode != 0U) continue;
++    ++foundDevices;
++    Serial.printf(
++        "{\"type\":\"i2c_scan_device\",\"scan_id\":%lu,"
++        "\"address\":%u,\"address_hex\":\"0x%02X\",\"probe_code\":0,"
++        "\"probe_error\":\"ok\"}\n",
++        static_cast<unsigned long>(scanSequence), static_cast<unsigned>(candidate),
++        static_cast<unsigned>(candidate));
++
++    const Read16Result manufacturer = read16At(candidate, REG_MANUFACTURER);
++    const Read16Result die = read16At(candidate, REG_DIE_ID);
++    emitRegisterDiagnostic(candidate, REG_MANUFACTURER, manufacturer);
++    emitRegisterDiagnostic(candidate, REG_DIE_ID, die);
++    if (!manufacturer.ok()) {
++      lastTxCode = manufacturer.txCode;
++      lastRxCount = manufacturer.received;
++    } else if (!die.ok()) {
++      lastTxCode = die.txCode;
++      lastRxCount = die.received;
++    }
++    if (manufacturer.ok() && die.ok()) {
++      ++readableIdPairs;
++      if (manufacturer.valueBigEndian == 0x5449U &&
++          (die.valueBigEndian & 0xFFF0U) == 0x2260U) {
++        ++inaCandidates;
++        selectedAddress = candidate;
++        selectedManufacturer = manufacturer.valueBigEndian;
++        selectedDie = die.valueBigEndian;
++      }
++    }
++  }
++
++  Serial.printf(
++      "{\"type\":\"i2c_scan_complete\",\"scan_id\":%lu,"
++      "\"found_count\":%u,\"readable_id_pairs\":%u,\"ina226_candidates\":%u}\n",
++      static_cast<unsigned long>(scanSequence), static_cast<unsigned>(foundDevices),
++      static_cast<unsigned>(readableIdPairs), static_cast<unsigned>(inaCandidates));
++
++  if (foundDevices == 0U) {
++    emitInfo("no_i2c_devices");
++    return;
++  }
++  if (readableIdPairs == 0U) {
++    emitInfo("id_register_read_failed");
++    return;
++  }
++  if (inaCandidates == 0U) {
++    emitInfo("no_ina226_signature");
++    return;
++  }
++  if (inaCandidates > 1U) {
++    emitInfo("multiple_ina226");
++    return;
++  }
++
++  address = selectedAddress;
++  if (write16(REG_CONFIG, CONFIG_140US_CONTINUOUS) != 0U) {
++    emitInfo("config_write_failed", selectedManufacturer, selectedDie);
++    return;
++  }
++  if (write16(REG_CALIBRATION, CALIBRATION) != 0U) {
++    emitInfo("calibration_write_failed", selectedManufacturer, selectedDie);
++    return;
++  }
++  uint16_t configReadback = 0;
++  uint16_t calibrationReadback = 0;
++  if (!read16(REG_CONFIG, configReadback) ||
++      !read16(REG_CALIBRATION, calibrationReadback)) {
++    emitInfo("configuration_readback_failed", selectedManufacturer, selectedDie);
++    return;
++  }
++  if (configReadback != CONFIG_140US_CONTINUOUS ||
++      calibrationReadback != CALIBRATION) {
++    Serial.printf(
++        "{\"type\":\"ina226_config_diag\",\"config_expected\":%u,"
++        "\"config_read\":%u,\"calibration_expected\":%u,"
++        "\"calibration_read\":%u}\n",
++        static_cast<unsigned>(CONFIG_140US_CONTINUOUS),
++        static_cast<unsigned>(configReadback), static_cast<unsigned>(CALIBRATION),
++        static_cast<unsigned>(calibrationReadback));
++    emitInfo("configuration_mismatch", selectedManufacturer, selectedDie);
++    return;
++  }
++
++  present = true;
++  nextSampleUs = micros() + SAMPLE_PERIOD_US;
++  resetSamplingWindow();
++  emitInfo("ready", selectedManufacturer, selectedDie);
++}
++
++void ina226Poll() {
++  if (!present) return;
++  const uint32_t now = micros();
++  if (static_cast<int32_t>(now - nextSampleUs) < 0) return;
++  const uint32_t late = now - nextSampleUs;
++  if (late >= SAMPLE_PERIOD_US) {
++    const uint32_t missed = late / SAMPLE_PERIOD_US;
++    missedDeadlines += missed;
++    nextSampleUs += missed * SAMPLE_PERIOD_US;
++  }
++  nextSampleUs += SAMPLE_PERIOD_US;
++
++  int16_t shuntRaw = 0, currentRaw = 0;
++  uint16_t busRaw = 0, powerRaw = 0, mask = 0;
++  if (!readSample(shuntRaw, busRaw, currentRaw, powerRaw, mask)) {
++    Serial.printf("{\"type\":\"power_sample_error\",\"seq\":%lu,\"esp_us\":%lu,"
++                  "\"reason\":\"i2c_read\",\"tx_code\":%u,"
++                  "\"tx_error\":\"%s\",\"rx_expected\":2,\"rx_count\":%u}\n",
++                  static_cast<unsigned long>(sequence++),
++                  static_cast<unsigned long>(now), static_cast<unsigned>(lastTxCode),
++                  txCodeName(lastTxCode), static_cast<unsigned>(lastRxCount));
++    updateSamplingRate(now, false);
++    return;
++  }
++  updateSamplingRate(now, true);
++
++  const int32_t rawCurrentUa = static_cast<int32_t>(currentRaw) * CURRENT_LSB_UA;
++  const int32_t correctedUa = rawCurrentUa - currentOffsetUa;
++  const uint32_t busUv = static_cast<uint32_t>(busRaw) * 1250UL;
++  const int32_t shuntUv = static_cast<int32_t>(shuntRaw) * 5 / 2;
++  const int64_t correctedPowerUw = static_cast<int64_t>(busUv) * correctedUa / 1000000LL;
++  const bool mathOverflow = (mask & 0x0004U) != 0;
++  const bool fullScale = abs(static_cast<int32_t>(shuntRaw)) >= SATURATION_RAW ||
++                         abs(static_cast<int32_t>(currentRaw)) >= SATURATION_RAW ||
++                         abs(correctedUa) >= RANGE_UA;
++
++  Serial.printf(
++      "{\"type\":\"power_sample\",\"seq\":%lu,\"esp_us\":%lu,"
++      "\"bus_uV\":%lu,\"shunt_uV\":%ld,\"current_uA\":%ld,"
++      "\"current_raw_uA\":%ld,\"power_uW\":%lld,\"power_reg_uW\":%lu,"
++      "\"offset_uA\":%ld,\"shunt_raw\":%d,\"current_raw\":%d,"
++      "\"mask\":%u,\"math_overflow\":%s,\"saturated\":%s,"
++      "\"missed_deadlines\":%lu}\n",
++      static_cast<unsigned long>(sequence++), static_cast<unsigned long>(now),
++      static_cast<unsigned long>(busUv), static_cast<long>(shuntUv),
++      static_cast<long>(correctedUa), static_cast<long>(rawCurrentUa),
++      static_cast<long long>(correctedPowerUw),
++      static_cast<unsigned long>(powerRaw) * 625UL,
++      static_cast<long>(currentOffsetUa), static_cast<int>(shuntRaw),
++      static_cast<int>(currentRaw), static_cast<unsigned>(mask),
++      mathOverflow ? "true" : "false", fullScale ? "true" : "false",
++      static_cast<unsigned long>(missedDeadlines));
++}
++
++bool ina226Zero(uint16_t samples, int32_t &offset_uA) {
++  if (!present || samples < 20 || samples > 2000) return false;
++  int64_t sum = 0;
++  uint16_t valid = 0;
++  for (uint16_t i = 0; i < samples; ++i) {
++    uint16_t current = 0;
++    if (read16(REG_CURRENT, current)) {
++      sum += static_cast<int16_t>(current) * CURRENT_LSB_UA;
++      ++valid;
++    }
++    delayMicroseconds(500);
++  }
++  if (valid < samples * 9U / 10U) return false;
++  currentOffsetUa = static_cast<int32_t>(sum / valid);
++  offset_uA = currentOffsetUa;
++  nextSampleUs = micros() + SAMPLE_PERIOD_US;
++  return true;
++}
++
++Ina226Status ina226Status() {
++  return {present, address, SAMPLE_HZ, actualSampleMillihz, sequence,
++          missedDeadlines, currentOffsetUa, diagnosticState, foundDevices};
++}
++
++}  // namespace t07
+--- /dev/null
++++ b/firmware/esp32-can-gateway/src/ina226_meter.h
+@@ -0,0 +1,25 @@
++#pragma once
++
++#include <Arduino.h>
++
++namespace t07 {
++
++struct Ina226Status {
++  bool present;
++  uint8_t address;
++  uint32_t sample_hz;
++  uint32_t actual_sample_millihz;
++  uint32_t sequence;
++  uint32_t missed_deadlines;
++  int32_t offset_uA;
++  const char *state;
++  uint8_t found_devices;
++};
++
++void ina226Begin();
++void ina226Rescan();
++void ina226Poll();
++bool ina226Zero(uint16_t samples, int32_t &offset_uA);
++Ina226Status ina226Status();
++
++}  // namespace t07
+--- a/firmware/esp32-can-gateway/src/main.cpp
++++ b/firmware/esp32-can-gateway/src/main.cpp
+@@ -46,6 +46,8 @@
+ #include <string.h>
+ 
+ #include <math.h>
++
++#include "ina226_meter.h"
+ 
+ #define CAN_TX_GPIO GPIO_NUM_17
+ 
+@@ -91,6 +93,7 @@
+ 
+ #define ID_CAMERA_DIAG 0x133U
+ #define ID_PHOTO_STATUS 0x134U
++#define ID_T07_MARKER   0x135U
+ 
+ #define ID_COMMAND     0x400U
+ 
+@@ -378,6 +381,10 @@
+ 
+     case 9: return "get_photo";
+ 
++    case 0x20: return "t07_set_profile";
++
++    case 0x21: return "t07_run_operation";
++
+     default: return "unknown";
+ 
+   }
+@@ -1033,6 +1040,15 @@
+ 
+       break;
+ 
++    case ID_T07_MARKER:
++      if (msg.data_length_code == 8U && d[0] == PROTOCOL_VERSION) {
++        Serial.printf("{\"type\":\"t07_marker\",\"operation\":%u,"
++                      "\"phase\":%u,\"status\":%u,\"obc_ms\":%lu}\n",
++                      (unsigned)d[1], (unsigned)d[2], (unsigned)d[3],
++                      (unsigned long)u32le(d + 4));
++      }
++      break;
++
+     case ID_RESPONSE: handleCommandResponse(msg); break;
+ 
+     case ID_RELAY_REQ: handleRelayRequest(msg); break;
+@@ -1250,6 +1266,10 @@
+   if (strcmp(name, "set_auto_photo") == 0) return 8;
+ 
+   if (strcmp(name, "get_photo") == 0) return 9;
++
++  if (strcmp(name, "t07_set_profile") == 0) return 0x20;
++
++  if (strcmp(name, "t07_run_operation") == 0) return 0x21;
+ 
+   return 0;
+ 
+@@ -1363,6 +1383,65 @@
+ 
+   }
+ 
++  if (strcmp(name, "set_obc_power") == 0) {
++    if (!hasValue || !parseU32(valueText, value) || value > 1U) {
++      emitResponse(id, "error", "value_must_be_0_or_1"); return;
++    }
++    digitalWrite(RELAY_OBC, value ? LOW : HIGH);
++    Serial.printf("{\"type\":\"relay\",\"name\":\"obc\",\"on\":%s,"
++                  "\"source\":\"gpio_commanded\"}\n", value ? "true" : "false");
++    emitResponse(id, "ok", value ? "OBC_POWER_ON" : "OBC_POWER_OFF");
++    return;
++  }
++
++  if (strcmp(name, "ina_zero") == 0) {
++    if (hasValue && (!parseU32(valueText, value) || value < 20U || value > 2000U)) {
++      emitResponse(id, "error", "samples_range_20_2000"); return;
++    }
++    int32_t offsetUa = 0;
++    if (!t07::ina226Zero(hasValue ? static_cast<uint16_t>(value) : 400U, offsetUa)) {
++      emitResponse(id, "error", "ina_zero_failed"); return;
++    }
++    Serial.printf("{\"type\":\"ina226_zero\",\"offset_uA\":%ld,"
++                  "\"samples\":%lu}\n", static_cast<long>(offsetUa),
++                  static_cast<unsigned long>(hasValue ? value : 400U));
++    emitResponse(id, "ok", "INA_ZERO_CAPTURED");
++    return;
++  }
++
++  if (strcmp(name, "ina_rescan") == 0) {
++    t07::ina226Rescan();
++    const t07::Ina226Status s = t07::ina226Status();
++    char message[64] = {};
++    snprintf(message, sizeof(message), "%s:%s",
++             s.present ? "INA_READY" : "INA_NOT_READY", s.state);
++    emitResponse(id, s.present ? "ok" : "error", message);
++    return;
++  }
++
++  if (strcmp(name, "ina_status") == 0) {
++    const t07::Ina226Status s = t07::ina226Status();
++    Serial.printf("{\"type\":\"ina226_status\",\"present\":%s,"
++                  "\"state\":\"%s\",\"address\":%u,\"sample_hz\":%lu,"
++                  "\"actual_sample_millihz\":%lu,\"actual_sample_hz\":%.3f,"
++                  "\"seq\":%lu,\"missed_deadlines\":%lu,\"offset_uA\":%ld,"
++                  "\"found_devices\":%u}\n",
++                  s.present ? "true" : "false", s.state,
++                  static_cast<unsigned>(s.address),
++                  static_cast<unsigned long>(s.sample_hz),
++                  static_cast<unsigned long>(s.actual_sample_millihz),
++                  static_cast<double>(s.actual_sample_millihz) / 1000.0,
++                  static_cast<unsigned long>(s.sequence),
++                  static_cast<unsigned long>(s.missed_deadlines),
++                  static_cast<long>(s.offset_uA),
++                  static_cast<unsigned>(s.found_devices));
++    char message[64] = {};
++    snprintf(message, sizeof(message), "%s:%s",
++             s.present ? "INA_READY" : "INA_NOT_READY", s.state);
++    emitResponse(id, s.present ? "ok" : "error", message);
++    return;
++  }
++
+   const uint8_t op = opcodeFor(name);
+ 
+   if (op == 0U) { emitResponse(id, "error", "unknown_command"); return; }
+@@ -1375,7 +1454,8 @@
+ 
+     }
+ 
+-  } else if (op == 3U || op == 8U || op == 6U || op == 9U) {
++  } else if (op == 3U || op == 8U || op == 6U || op == 9U ||
++             op == 0x20U || op == 0x21U) {
+ 
+     if (!hasValue || !parseU32(valueText, value)) {
+ 
+@@ -1510,7 +1590,20 @@
+ }
+ 
+ static void emitCapabilities() {
+-  Serial.println("{\"type\":\"capabilities\",\"version\":2,\"board\":\"ESP32-WROOM-32\",\"firmware\":\"Mission-2.0-T08\",\"protocol\":\"SilesiaSat1-Mission-v2\",\"commands\":[\"ping\",\"get_status\",\"set_mode\",\"set_blackout\",\"take_photo\",\"dump_logs\",\"set_battery_mv\",\"set_auto_photo\",\"get_photo\",\"arm_camera\"]}");
++  Serial.println("{\"type\":\"capabilities\",\"version\":4,\"board\":\"ESP32-WROOM-32\",\"firmware\":\"T07-Power-1.1-diagnostic\",\"protocol\":\"SilesiaSat1-Mission-v2+T07\",\"commands\":[\"ping\",\"get_status\",\"set_mode\",\"set_blackout\",\"take_photo\",\"dump_logs\",\"set_battery_mv\",\"set_auto_photo\",\"get_photo\",\"arm_camera\",\"set_obc_power\",\"ina_zero\",\"ina_status\",\"ina_rescan\",\"t07_set_profile\",\"t07_run_operation\"]}");
++  const t07::Ina226Status s = t07::ina226Status();
++  Serial.printf("{\"type\":\"ina226_status\",\"present\":%s,\"state\":\"%s\","
++                "\"address\":%u,\"sample_hz\":%lu,"
++                "\"actual_sample_millihz\":%lu,\"actual_sample_hz\":%.3f,"
++                "\"seq\":%lu,\"missed_deadlines\":%lu,"
++                "\"offset_uA\":%ld,\"found_devices\":%u}\n",
++                s.present ? "true" : "false", s.state,
++                static_cast<unsigned>(s.address), static_cast<unsigned long>(s.sample_hz),
++                static_cast<unsigned long>(s.actual_sample_millihz),
++                static_cast<double>(s.actual_sample_millihz) / 1000.0,
++                static_cast<unsigned long>(s.sequence),
++                static_cast<unsigned long>(s.missed_deadlines), static_cast<long>(s.offset_uA),
++                static_cast<unsigned>(s.found_devices));
+ }
+ 
+ void setup() {
+@@ -1536,6 +1629,7 @@
+   Serial.begin(HOST_SERIAL_BAUD);
+ 
+   delay(300);
++  t07::ina226Begin();
+   setupBuzzer();
+ 
+   twai_general_config_t general = TWAI_GENERAL_CONFIG_DEFAULT(CAN_TX_GPIO, CAN_RX_GPIO, TWAI_MODE_NORMAL);
+@@ -1573,6 +1667,10 @@
+ }
+ 
+ void loop() {
++
++  // Measurement is deliberately serviced before CAN and remains active during
++  // simulated blackouts and while the OBC relay is off.
++  t07::ina226Poll();
+ 
+   readHostCommands();
+ 
+--- a/software/ground-station/frontend/app.js
++++ b/software/ground-station/frontend/app.js
+@@ -5,6 +5,7 @@
+   const pages = {
+     mission: ['OPERACJE POKŁADOWE', 'Centrum misji'], orbit: ['HARMONOGRAM AUTONOMICZNY', 'Symulacja orbity'],
+     camera: ['ŁADUNEK UŻYTKOWY', 'Kamera i zdjęcia'], telemetry: ['DANE CZASU RZECZYWISTEGO', 'Telemetria'],
++    power: ['BADANIE T07', 'Parametry energetyczne'],
+     diagnostics: ['NARZĘDZIA INŻYNIERSKIE', 'Diagnostyka']
+   };
+   let latest = null, ws = null, toastTimer = null, reconnectTimer = null;
+@@ -36,7 +37,7 @@
+     document.querySelectorAll('.page').forEach(p=>p.classList.toggle('active',p.dataset.page===name));
+     document.querySelectorAll('.nav-item').forEach(b=>b.classList.toggle('active',b.dataset.tab===name));
+     text('pageEyebrow',pages[name][0]); text('pageTitle',pages[name][1]);
+-    history.replaceState(null,'','#'+name); closeMobileNav(); if(name==='camera') loadGallery(); if(name==='telemetry') setTimeout(drawChart,0);
++    history.replaceState(null,'','#'+name); closeMobileNav(); if(name==='camera') loadGallery(); if(name==='telemetry') setTimeout(drawChart,0); if(name==='power') setTimeout(drawT07Charts,0);
+   }
+   function closeMobileNav(){ document.querySelector('.sidebar').classList.remove('open'); $('sidebarBackdrop').hidden=true; }
+   document.querySelectorAll('[data-tab]').forEach(b=>b.addEventListener('click',()=>navigate(b.dataset.tab)));
+@@ -162,10 +163,31 @@
+     const gaps=$('protocolGaps');if(!gaps.childElementCount)(s.protocol_gaps||[]).forEach(g=>{const el=document.createElement('div');el.className='protocol-gap';el.innerHTML='<strong></strong><p></p>';el.querySelector('strong').textContent=g.label;el.querySelector('p').textContent=g.required;gaps.append(el);});text('eepromCount',(s.eeprom||[]).length+' rekordów');const r=(s.responses||[]).at(-1);text('lastCommandResponse',r?`Ostatnia odpowiedź: ${r.op||r.id} · ${r.status} · ${r.message||'—'}`:'Ostatnia odpowiedź: —');if(r&&pendingCommandId&&r.id===pendingCommandId){text('commandNotice',`${r.status==='ok'?'Potwierdzono':'Odrzucono'} ${r.id}: ${r.message||r.status}`);pendingCommandId=null;}handleWorkflow(s.responses||[]);
+   }
+ 
+-  function render(s){if(!s||s.type!=='snapshot')return;latest=s;linkRender(s);renderMission(s);renderOrbit(s);renderCamera(s);renderTelemetry(s);renderDiagnostics(s);}
++  let t07Data=null,t07FilesLoaded=false;
++  function drawT07Graph(canvasId,key,color,events=[]){const canvas=$(canvasId);if(!canvas||!t07Data)return;const rect=canvas.getBoundingClientRect();if(!rect.width||!rect.height)return;const dpr=Math.min(2,devicePixelRatio||1);canvas.width=Math.round(rect.width*dpr);canvas.height=Math.round(rect.height*dpr);const c=canvas.getContext('2d');c.scale(dpr,dpr);const w=rect.width,h=rect.height,p={l:48,r:12,t:15,b:25},all=(t07Data.history||[]).filter(q=>finite(q[key]));c.clearRect(0,0,w,h);c.fillStyle='#071019';c.fillRect(0,0,w,h);if(!all.length){c.fillStyle='#78909e';c.fillText('Brak rzeczywistych próbek INA226',p.l,35);return;}const view=all.slice(-4000),xmin=view[0].t,xmax=view.at(-1).t||xmin+1,vals=view.map(q=>Number(q[key])),ymin=Math.min(...vals),ymax=Math.max(...vals);const dy=(ymax-ymin)||1,dx=(xmax-xmin)||1;c.font='9px system-ui';c.strokeStyle='#1d3242';c.fillStyle='#6f8796';for(let i=0;i<5;i++){const y=p.t+(h-p.t-p.b)*i/4;c.beginPath();c.moveTo(p.l,y);c.lineTo(w-p.r,y);c.stroke();c.fillText((ymax-dy*i/4).toFixed(key==='voltage_V'?3:2),3,y+3);}events.filter(e=>finite(e.elapsed_s)&&e.elapsed_s>=xmin&&e.elapsed_s<=xmax).forEach(e=>{const x=p.l+(e.elapsed_s-xmin)/dx*(w-p.l-p.r);c.strokeStyle='#ffb74d88';c.beginPath();c.moveTo(x,p.t);c.lineTo(x,h-p.b);c.stroke();});c.strokeStyle=color;c.lineWidth=1.6;c.beginPath();view.forEach((q,i)=>{const x=p.l+(q.t-xmin)/dx*(w-p.l-p.r),y=p.t+(ymax-q[key])/dy*(h-p.t-p.b);i?c.lineTo(x,y):c.moveTo(x,y);});c.stroke();c.fillStyle='#6f8796';c.fillText(`${(xmax-xmin).toFixed(1)} s`,w-55,h-6);}
++  function drawT07Charts(){if(!t07Data)return;const e=t07Data.events||[];drawT07Graph('t07CurrentChart','current_mA','#2fd6c9',e);drawT07Graph('t07VoltageChart','voltage_V','#9b8cff',e);drawT07Graph('t07PowerChart','power_mW','#ffb74d',e);drawT07Graph('t07EnergyChart','energy_mWh','#59a8ff',e);}
++  function renderT07(s){
++    const t=s.t07||{};t07Data=t;const i=t.ina||{},q=t.latest||{},st=t.stats||{},cs=st.current_mA||{},ps=st.power_mW||{};
++    text('t07StatusText',`${t.status||'gotowy'}${t.error?' · '+t.error:''}${t.run_dir?' · '+t.run_dir:''}`);text('t07Current',finite(q.current_uA)?fmt(q.current_uA/1000,3):'—');text('t07Voltage',finite(q.bus_uV)?fmt(q.bus_uV/1e6,4):'—');text('t07Power',finite(q.power_uW)?fmt(q.power_uW/1000,3):'—');text('t07Energy',finite(st.energy_mWh)?fmt(st.energy_mWh,6):'—');text('t07EnergyJ',finite(st.energy_J)?fmt(st.energy_J,6)+' J':'— J');text('t07CurrentStats',finite(cs.mean)?`${fmt(cs.min,2)} / ${fmt(cs.mean,2)} / ${fmt(cs.max,2)} mA · σ ${fmt(cs.stddev,2)}`:'min / średnia / max');text('t07PowerStats',finite(ps.stddev)?`σ ${fmt(ps.stddev,3)} mW`:'σ —');
++    const ready=i.state==='ready'||i.present===true,addresses=Array.isArray(i.scan_addresses)?i.scan_addresses:[];
++    text('t07Ina',ready?`GOTOWY · ${i.address_hex||('0x'+Number(i.address||0).toString(16).toUpperCase())}`:'NIEDOSTĘPNY');text('t07InaReason',i.unavailable_reason||'Brak szczegółowego wyniku diagnostyki.');text('t07I2c',`SDA ${i.sda_gpio??21} · SCL ${i.scl_gpio??22} · ${Number(i.i2c_hz||100000)/1000} kHz`);text('t07I2cDevices',addresses.length?addresses.join(', '):'nie znaleziono żadnego adresu');
++    const actual=finite(i.actual_sample_hz)?`${fmt(i.actual_sample_hz,3)} Hz rzeczywiste`:'oczekiwanie na okno 1 s';text('t07Sampling',`${i.sample_hz||200} Hz cel · ${actual} · ${st.samples||0} próbek`);text('t07Trial',t.scenario?`${t.scenario} · ${t.trial||0}/3`:'—');text('t07Stage',t.stage||'—');text('t07Missing',`${st.missing_samples||0} · błędy ${st.read_errors||0}`);
++    const diag=$('t07RegisterDiag');diag.replaceChildren();(i.register_diagnostics||[]).forEach(d=>{const row=document.createElement('span');row.className=d.ok?'':'diag-error';const be=d.value_be_hex||('0x'+Number(d.value_be||0).toString(16).padStart(4,'0').toUpperCase());row.textContent=`${d.address_hex||'0x??'} reg ${d.register_hex||'0x??'} · raw ${d.raw_hex||'?? ??'} · BE ${be} · TX ${d.tx_code??'—'} ${d.tx_error||''} · RX ${d.rx_count??'—'}/2`;diag.append(row);});if(!(i.register_diagnostics||[]).length)diag.innerHTML='<span>Brak danych 0xFE/0xFF.</span>';
++    const sat=(st.saturation_samples||0)+(st.math_overflow_samples||0);$('t07Warning').hidden=!sat;if(sat)text('t07WarningText',`${st.saturation_samples||0} próbek pełnej skali, ${st.math_overflow_samples||0} Math Overflow. Wynik wymaga powtórzenia z mniejszym prądem lub innym bocznikiem.`);$('t07Start').disabled=!!t.active||s.link?.mode!=='serial'||!ready;$('t07Stop').disabled=!t.active;$('t07Zero').disabled=!!t.active||s.link?.mode!=='serial'||!ready;$('t07Rescan').disabled=!!t.active||s.link?.mode!=='serial'||!(s.capabilities||[]).includes('ina_rescan');
++    const box=$('t07Events');box.replaceChildren();(t.events||[]).slice(-35).reverse().forEach(e=>{const row=document.createElement('div');row.className='console-line';const tm=document.createElement('time'),v=document.createElement('span');tm.textContent=(e.pc_time_iso||'').slice(11,23);v.textContent=`${e.event} · ${e.detail||e.stage||''}`;row.append(tm,v);box.append(row);});if(!(t.events||[]).length)box.innerHTML='<div class="empty-state">Brak zdarzeń.</div>';drawT07Charts();if(!t.active&&!t07FilesLoaded&&t.run_dir){t07FilesLoaded=true;loadT07Files();}
++  }
++  async function loadT07Files(){try{const d=await request('/t07/files');text('t07RunDir',d.run_dir||'Brak aktywnego katalogu wyników.');const box=$('t07Files');box.replaceChildren();(d.files||[]).forEach(f=>{const a=document.createElement('a');a.className='btn btn-small';a.href=f.url;a.download='';a.textContent=`${f.name} · ${bytes(f.size)}`;box.append(a);});if(!(d.files||[]).length)box.innerHTML='<div class="empty-state">Brak gotowych plików.</div>';}catch(e){toast(e.message,true);}}
++  $('t07Start').addEventListener('click',async()=>{const scenario=$('t07Scenario').value;if(scenario==='T07.7'&&!confirm('T07.7 potrwa co najmniej 22,5 minuty (3 × 5 orbit). Rozpocząć?'))return;try{await request('/t07/start','POST',{scenario});t07FilesLoaded=false;toast(`Uruchomiono ${scenario}`);}catch(e){toast(e.message,true);}});
++  $('t07Stop').addEventListener('click',async()=>{try{await request('/t07/stop','POST');toast('Zlecono bezpieczne zatrzymanie T07.');}catch(e){toast(e.message,true);}});
++  $('t07Compare').addEventListener('click',async()=>{try{const d=await request('/t07/compare','POST');toast('Utworzono porównanie: '+d.directory);}catch(e){toast(e.message,true);}});
++  $('t07Zero').addEventListener('click',async()=>{if(!confirm('Odłącz obciążenie od toru pomiarowego. Zapisać średni offset z 400 próbek?'))return;try{await doCommand('ina_zero',{value:400});toast('Rozpoczęto pomiar offsetu zerowego.');}catch(e){toast(e.message,true);}});
++  $('t07Rescan').addEventListener('click',async()=>{try{await doCommand('ina_rescan');toast('Uruchomiono pełny skan I²C 0x08–0x77.');}catch(e){toast(e.message,true);}});
++  $('t07RefreshFiles').addEventListener('click',()=>{t07FilesLoaded=true;loadT07Files();});
++
++  function render(s){if(!s||s.type!=='snapshot')return;latest=s;linkRender(s);renderMission(s);renderOrbit(s);renderCamera(s);renderTelemetry(s);renderDiagnostics(s);renderT07(s);}
+   function connectWs(){clearTimeout(reconnectTimer);const protocol=location.protocol==='https:'?'wss:':'ws:';ws=new WebSocket(`${protocol}//${location.host}/ws`);ws.onmessage=e=>{try{render(JSON.parse(e.data));}catch(err){console.error(err);}};ws.onclose=()=>{reconnectTimer=setTimeout(connectWs,1800);};ws.onerror=()=>ws.close();}
+   $('logFilter').addEventListener('change',e=>{activeFilter=e.target.value;if(latest)renderDiagnostics(latest);});$('clearConsole').addEventListener('click',()=>{showLogsAfter=Math.max(0,...(latest?.logs||[]).map(x=>x.id||0));if(latest)renderDiagnostics(latest);});
+   window.addEventListener('resize',()=>{clearTimeout(window._chartResize);window._chartResize=setTimeout(drawChart,120);});
+   setInterval(()=>text('systemClock',new Intl.DateTimeFormat('pl-PL',{hour:'2-digit',minute:'2-digit',second:'2-digit'}).format(new Date())),1000);
+-  navigate(location.hash.slice(1)||'mission');loadPorts();loadGallery();connectWs();
++  navigate(location.hash.slice(1)||'power');loadPorts();loadGallery();connectWs();
+ })();
+--- a/software/ground-station/frontend/index.html
++++ b/software/ground-station/frontend/index.html
+@@ -2,17 +2,18 @@
+ <html lang="pl">
+ <head>
+   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#071019">
+-  <title>SilesiaSat1 · Mission Control</title><link rel="stylesheet" href="/assets/style.css?v=5">
++  <title>SilesiaSat1 · T07 Energy Lab</title><link rel="stylesheet" href="/assets/style.css?v=7">
+ </head>
+ <body>
+ <div class="app-shell">
+   <aside class="sidebar">
+-    <a class="brand" href="#mission"><span class="brand-mark">S1</span><span><strong>SilesiaSat1</strong><small>Mission Control</small></span></a>
++    <a class="brand" href="#power"><span class="brand-mark">S1</span><span><strong>SilesiaSat1</strong><small>T07 Energy Lab</small></span></a>
+     <nav class="nav" aria-label="Główna nawigacja">
+       <button class="nav-item active" data-tab="mission"><span class="nav-icon">⌂</span><span>Centrum misji</span></button>
+       <button class="nav-item" data-tab="orbit"><span class="nav-icon">◉</span><span>Symulacja orbity</span></button>
+       <button class="nav-item" data-tab="camera"><span class="nav-icon">▣</span><span>Kamera i zdjęcia</span></button>
+       <button class="nav-item" data-tab="telemetry"><span class="nav-icon">⌁</span><span>Telemetria</span></button>
++      <button class="nav-item" data-tab="power"><span class="nav-icon">⚡</span><span>T07 · Energia</span></button>
+       <button class="nav-item" data-tab="diagnostics"><span class="nav-icon">⌘</span><span>Diagnostyka</span></button>
+     </nav>
+     <div class="sidebar-status"><div class="eyebrow">Stan łącza</div><div id="sideLink" class="link-badge"><i class="status-dot"></i><span>Rozłączono</span></div><small id="sideLastData">Brak danych</small></div>
+@@ -54,6 +55,15 @@
+         <div class="telemetry-grid"><article class="surface chart-panel"><div class="panel-head"><div><span class="eyebrow">OSTATNIE 8 MINUT</span><h2>Temperatury NTC</h2></div><div class="chart-legend"><span><i class="mcu"></i>MCU</span><span><i class="sd"></i>microSD</span></div></div><div class="chart-wrap"><canvas id="tempChart"></canvas><div id="chartEmpty" class="chart-empty">Brak pomiarów temperatury.</div></div></article><article class="surface imu-panel"><div class="panel-head"><div><span class="eyebrow">ASM330LHH</span><h2>Ruch i orientacja</h2></div><span id="imuStateTag" class="state-tag">—</span></div><div class="sensor-block"><div><strong>Akcelerometr</strong><span id="accMagnitude">|a| — g</span></div><div class="axis-values"><div><span>X</span><strong id="accX">—</strong><i><b id="accXBar"></b></i></div><div><span>Y</span><strong id="accY">—</strong><i><b id="accYBar"></b></i></div><div><span>Z</span><strong id="accZ">—</strong><i><b id="accZBar"></b></i></div></div></div><div class="sensor-block"><div><strong>Żyroskop</strong><span id="gyroMagnitude">|ω| — °/s</span></div><div class="axis-values"><div><span>X</span><strong id="gyroX">—</strong><i><b id="gyroXBar"></b></i></div><div><span>Y</span><strong id="gyroY">—</strong><i><b id="gyroYBar"></b></i></div><div><span>Z</span><strong id="gyroZ">—</strong><i><b id="gyroZBar"></b></i></div></div></div></article></div>
+         <div class="telemetry-bottom"><article class="surface status-table-panel"><div class="panel-head"><div><span class="eyebrow">PAMIĘĆ I MAGISTRALA</span><h2>Stan zasobów</h2></div></div><div class="status-table"><div><span>microSD / FatFs</span><strong id="teleSdState">—</strong></div><div><span>EEPROM / CRC</span><strong id="teleEepromState">—</strong></div><div><span>CAN HELLO / ACK</span><strong id="teleCanCounts">—</strong></div><div><span>Błędy magistrali</span><strong id="teleCanErrors">Brak danych w protokole</strong></div><div><span>Protokół</span><strong id="teleProtocol">—</strong></div><div><span>Sesja</span><strong id="sessionName">—</strong></div></div></article><article class="surface comm-panel"><div class="panel-head"><div><span class="eyebrow">KOMUNIKACJA</span><h2>Czas pracy i statystyki</h2></div></div><div class="comm-metrics"><div><span>Uptime OBC</span><strong id="teleUptime">—</strong></div><div><span>Heartbeat seq</span><strong id="hbSeq">—</strong></div><div><span>Ostatni pakiet</span><strong id="lastData">—</strong></div><div><span>USB Serial</span><strong id="usbState">OFFLINE</strong></div></div></article></div>
+       </section>
++      <section class="page" data-page="power">
++        <div class="diagnostic-toolbar surface t07-toolbar"><div><span class="eyebrow">BADANIE PARAMETRÓW ENERGETYCZNYCH</span><h2>T07 · INA226 / R100</h2><p id="t07StatusText">Połącz bramkę pomiarową, aby rozpocząć.</p></div><div class="t07-controls"><select id="t07Scenario"><option value="T07.1">T07.1 · Rozruch OBC</option><option value="T07.2">T07.2 · Pobór bazowy</option><option value="T07.3">T07.3 · Aktywność podsystemów</option><option value="T07.4">T07.4 · BENCH</option><option value="T07.5">T07.5 · SAFE</option><option value="T07.6">T07.6 · Obrazowanie</option><option value="T07.7">T07.7 · AUTONOMOUS (3 × 5 orbit)</option></select><button class="btn btn-primary" id="t07Start">Rozpocznij automatycznie</button><button class="btn danger-outline" id="t07Stop">Zatrzymaj</button><button class="btn" id="t07Compare">T07.8 · Porównaj</button></div></div>
++        <div id="t07Warning" class="global-alert" hidden><span class="alert-icon">!</span><div><strong>Pomiar poza zakresem</strong><span id="t07WarningText"></span></div></div>
++        <div class="kpi-grid t07-kpis"><article class="kpi"><span>Prąd</span><strong><b id="t07Current">—</b><em>mA</em></strong><small id="t07CurrentStats">min / średnia / max</small></article><article class="kpi"><span>Napięcie</span><strong><b id="t07Voltage">—</b><em>V</em></strong><small>szyna OBC za bocznikiem</small></article><article class="kpi"><span>Moc</span><strong><b id="t07Power">—</b><em>mW</em></strong><small id="t07PowerStats">σ —</small></article><article class="kpi"><span>Energia</span><strong><b id="t07Energy">—</b><em>mWh</em></strong><small id="t07EnergyJ">— J</small></article></div>
++        <div class="t07-meta surface"><div><span>INA226</span><strong id="t07Ina">BRAK DIAGNOSTYKI</strong></div><div><span>I²C</span><strong id="t07I2c">SDA 21 · SCL 22</strong></div><div><span>Próbkowanie</span><strong id="t07Sampling">—</strong></div><div><span>Próba</span><strong id="t07Trial">—</strong></div><div><span>Etap</span><strong id="t07Stage">—</strong></div><div><span>Brakujące</span><strong id="t07Missing">0</strong></div><div class="t07-sensor-actions"><button class="btn btn-small" id="t07Rescan">Wykryj ponownie INA226</button><button class="btn btn-small" id="t07Zero">Offset zerowy (400 próbek)</button></div></div>
++        <div class="t07-i2c-diagnostics surface"><div><span class="eyebrow">PRZYCZYNA STANU CZUJNIKA</span><strong id="t07InaReason">Nie odebrano jeszcze wyniku diagnostyki INA226.</strong></div><div><span class="eyebrow">ZNALEZIONE ADRESY I²C · 0x08–0x77</span><code id="t07I2cDevices">brak wyniku skanowania</code></div><div><span class="eyebrow">SUROWE REJESTRY IDENTYFIKACYJNE · MSB FIRST</span><div id="t07RegisterDiag" class="t07-register-diag"><span>Brak danych 0xFE/0xFF.</span></div></div></div>
++        <div class="t07-chart-grid"><article class="surface chart-panel"><div class="panel-head"><div><span class="eyebrow">CZAS RZECZYWISTY</span><h2>Prąd [mA]</h2></div></div><div class="chart-wrap"><canvas id="t07CurrentChart"></canvas></div></article><article class="surface chart-panel"><div class="panel-head"><div><span class="eyebrow">CZAS RZECZYWISTY</span><h2>Napięcie [V]</h2></div></div><div class="chart-wrap"><canvas id="t07VoltageChart"></canvas></div></article><article class="surface chart-panel"><div class="panel-head"><div><span class="eyebrow">CZAS RZECZYWISTY</span><h2>Moc [mW]</h2></div></div><div class="chart-wrap"><canvas id="t07PowerChart"></canvas></div></article><article class="surface chart-panel"><div class="panel-head"><div><span class="eyebrow">CAŁKOWANIE TRAPEZOWE</span><h2>Energia [mWh]</h2></div></div><div class="chart-wrap"><canvas id="t07EnergyChart"></canvas></div></article></div>
++        <div class="diagnostic-grid t07-bottom"><article class="surface"><div class="panel-head"><div><span class="eyebrow">ZNACZNIKI OPERACJI</span><h2>Zdarzenia T07</h2></div></div><div id="t07Events" class="console-output t07-events"><div class="empty-state">Brak zdarzeń.</div></div></article><article class="surface"><div class="panel-head"><div><span class="eyebrow">DANE DO PRACY</span><h2>Pliki wynikowe</h2></div><button class="btn btn-small" id="t07RefreshFiles">Odśwież</button></div><p id="t07RunDir" class="muted">Pliki pojawią się po rozpoczęciu rzeczywistej próby.</p><div id="t07Files" class="t07-files"><div class="empty-state">Brak plików.</div></div></article></div>
++      </section>
+       <section class="page" data-page="diagnostics">
+         <div class="diagnostic-toolbar surface"><div><span class="eyebrow">NARZĘDZIA INŻYNIERSKIE</span><h2>Diagnostyka systemu</h2></div><div><button class="btn" data-command="ping">Ping OBC</button><button class="btn" data-command="get_status">Odśwież status</button><button class="btn" data-command="dump_logs">Pobierz EEPROM</button><a class="btn" href="/api/export.csv">Eksport CSV</a></div></div>
+         <div class="diagnostic-grid"><article class="surface console-panel"><div class="panel-head"><div><span class="eyebrow">JSONL · USB</span><h2>Komunikaty i zdarzenia</h2></div><span id="eventCount">0 wpisów</span></div><div class="console-tools"><select id="logFilter"><option value="all">Wszystkie</option><option value="rx">JSON / telemetria</option><option value="tx">Polecenia TX</option><option value="response">Odpowiedzi</option><option value="event">Zdarzenia misji</option><option value="error">Błędy</option><option value="photo">Zdjęcia</option><option value="system">System</option></select><button class="btn btn-small" id="clearConsole">Wyczyść widok</button></div><div id="consoleOutput" class="console-output"><div class="console-line"><time>--:--:--</time><span>Oczekiwanie na połączenie…</span></div></div></article><div class="diagnostic-side"><article class="surface raw-can-panel"><div class="panel-head"><div><span class="eyebrow">CAN 500 KBIT/S</span><h2>Surowe ramki CAN</h2></div><span id="rawCanTag" class="state-tag">NIEDOSTĘPNE</span></div><div id="rawCanOutput" class="raw-can-empty"><span>Brak strumienia ramek</span><p>Aktualny gateway dekoduje CAN do JSON, ale nie publikuje kopii surowych ramek.</p></div></article><article class="surface errors-panel"><div class="panel-head"><div><span class="eyebrow">PODSYSTEMY</span><h2>Szczegółowe błędy</h2></div></div><div id="detailedErrors" class="error-list"><div class="empty-state">Brak zgłoszonych błędów.</div></div></article></div></div>
+@@ -62,5 +72,5 @@
+     </main>
+   </div>
+ </div>
+-<div id="sidebarBackdrop" class="sidebar-backdrop" hidden></div><div id="toast" class="toast" role="status"></div><script src="/assets/app.js?v=4" defer></script>
++<div id="sidebarBackdrop" class="sidebar-backdrop" hidden></div><div id="toast" class="toast" role="status"></div><script src="/assets/app.js?v=7" defer></script>
+ </body></html>
+--- a/software/ground-station/frontend/style.css
++++ b/software/ground-station/frontend/style.css
+@@ -20,3 +20,9 @@
+ .orbit-visual{background:radial-gradient(ellipse at 50% 52%,#14384b 0,#091722 43%,#050b12 82%)}.stars{animation:star-drift 35s linear infinite}@keyframes star-drift{to{background-position:66px 69px,113px 130px}}.planet{overflow:visible;background:radial-gradient(circle at 34% 27%,#47a6c5 0,#1b6685 36%,#0b3955 64%,#041824 78%);box-shadow:0 0 0 7px #3bbbd30d,0 0 42px #38b8d65e,inset -28px -24px 40px #03101a}.planet:after{inset:-5px;border:2px solid #7ee8ff35;box-shadow:inset 0 0 16px #68ddff33}.planet b{position:relative;z-index:4;color:#d4f7ff;font:700 8px var(--mono);letter-spacing:2px;text-shadow:0 1px 5px #002}.planet .continent{position:absolute;z-index:2;display:block;background:linear-gradient(145deg,#3b9479,#1d635c);filter:drop-shadow(0 2px 3px #002);opacity:.9}.planet .c1{left:25%;top:23%;width:44%;height:28%;border-radius:68% 32% 58% 42%/53% 64% 36% 47%;transform:rotate(18deg)}.planet .c2{left:48%;top:51%;width:25%;height:34%;border-radius:40% 60% 70% 30%/31% 44% 56% 69%;transform:rotate(-16deg)}.planet .atmosphere{position:absolute;inset:-8px;display:block;border:1px solid #8ceeff40;border-radius:50%;box-shadow:0 0 24px #48d8f044}.photo-marker{position:absolute;left:56.5%;top:76%;z-index:2;display:flex;align-items:center;gap:7px;transform:translate(-5px,-50%);color:#ffc86b}.photo-marker span{font-size:13px;text-shadow:0 0 10px #ffc86b}.photo-marker small{padding:4px 7px;border:1px solid #68512b;border-radius:5px;background:#251d11dd;font:700 8px var(--mono);white-space:nowrap}.legend-dot.photo{background:#ffc86b}.satellite{transition:left .55s linear,top .55s linear;animation:sat-glow 2.4s ease-in-out infinite}@keyframes sat-glow{50%{box-shadow:0 0 24px #2fd6c9aa}}
+ .schedule-panel{min-width:0}.schedule-timeline{position:relative;height:155px;margin:0 24px 20px;padding:0!important;overflow:visible}.timeline-rail{position:absolute;left:0;right:0;top:48px;height:12px;border:1px solid #304b5c;border-radius:8px;background:#1a2530;box-shadow:inset 0 1px 4px #0008}.timeline-rail .contact-window{position:absolute;inset:0 auto 0 0;width:22.222%;border-radius:7px 0 0 7px;background:linear-gradient(90deg,#159e91,#2fd6c9);box-shadow:0 0 12px #2fd6c944}.timeline-rail .blackout-window{position:absolute;inset:0 0 0 22.222%;border-radius:0 7px 7px 0;background:linear-gradient(90deg,#3b3440,#211b25)}.timeline-now{position:absolute;top:-11px;width:3px;height:34px;transform:translateX(-1px);border-radius:2px;background:#fff;box-shadow:0 0 11px #fff,0 0 20px var(--cyan);transition:left .55s linear}.timeline-now:after{content:"TERAZ";position:absolute;left:50%;top:-19px;transform:translateX(-50%);color:#dff;font:700 8px var(--mono)}.timeline-event{position:absolute;top:42px;width:155px;transform:translateX(-50%);text-align:center}.timeline-event.edge-start{transform:none;text-align:left}.timeline-event.edge-end{transform:translateX(-100%);text-align:right}.timeline-event b{display:block;width:13px;height:13px;margin:0 auto 10px;border:3px solid var(--panel);border-radius:50%;background:var(--blue);box-shadow:0 0 0 1px #6292ad}.timeline-event.edge-start b{margin-left:0}.timeline-event.edge-end b{margin-right:0}.timeline-event time{display:block;color:#9eb8c6;font:700 10px var(--mono)}.timeline-event strong{display:block;margin-top:3px;color:#e5f1f5;font-size:10px}.timeline-event span{display:block;margin-top:2px;color:var(--dim);font-size:8px;line-height:1.3}.timeline-event.scheduled b{background:#ffc86b;box-shadow:0 0 0 1px #ffc86b,0 0 13px #ffc86b77}.timeline-event.in_progress b{background:var(--cyan);animation:pulse 1.2s infinite}.timeline-event.pending_transmission b{background:var(--violet)}.timeline-event.completed b{background:var(--good)}.timeline-event.error b{background:var(--danger)}.gallery-performance{color:#8edbcf!important;font-family:var(--mono)}
+ @media(max-width:780px){.schedule-timeline{height:142px;margin:0 14px 16px}.timeline-event{width:105px}.timeline-event span{font-size:7px}.photo-marker small{display:none}}
++
++/* T07 power laboratory. */
++.t07-toolbar{align-items:flex-start}.t07-toolbar p{margin:5px 0 0;color:var(--muted);font-size:10px}.t07-controls{max-width:760px;justify-content:flex-end}.t07-controls select{min-width:255px}.t07-kpis{margin-top:13px}.t07-meta{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:0;margin:13px 0;padding:0 8px}.t07-meta>div{display:flex;flex-direction:column;justify-content:center;min-height:64px;padding:10px 12px;border-right:1px solid var(--line)}.t07-meta>div:last-child{border:0}.t07-meta span{color:var(--dim);font-size:8px}.t07-meta strong{margin-top:4px;font:700 10px var(--mono)}.t07-chart-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:13px}.t07-chart-grid .chart-wrap{height:245px}.t07-bottom{margin-top:13px;grid-template-columns:1fr 1fr}.t07-events{height:310px}.t07-files{display:flex;flex-direction:column;align-items:stretch;gap:6px;max-height:290px;overflow:auto;padding:0 20px 20px}.t07-files .btn{justify-content:flex-start;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.muted{margin:0 20px 12px;color:var(--dim);font-size:9px;overflow-wrap:anywhere}
++.t07-meta .t07-sensor-actions{gap:6px;align-items:stretch}.t07-i2c-diagnostics{display:grid;grid-template-columns:1.2fr .8fr 2fr;gap:0;margin:0 0 13px}.t07-i2c-diagnostics>div{min-width:0;padding:14px 17px;border-right:1px solid var(--line)}.t07-i2c-diagnostics>div:last-child{border:0}.t07-i2c-diagnostics strong,.t07-i2c-diagnostics code{display:block;margin-top:6px;color:#c5d6df;font:700 9px/1.5 var(--mono);overflow-wrap:anywhere}.t07-register-diag{display:flex;flex-direction:column;gap:3px;margin-top:6px;color:var(--muted);font:8px/1.45 var(--mono)}.t07-register-diag b{color:var(--cyan2)}.t07-register-diag .diag-error{color:var(--danger)}
++@media(max-width:1100px){.t07-meta{grid-template-columns:repeat(4,1fr)}.t07-meta>div:nth-child(4){border-right:0}.t07-i2c-diagnostics{grid-template-columns:1fr}.t07-i2c-diagnostics>div{border-right:0;border-bottom:1px solid var(--line)}.t07-i2c-diagnostics>div:last-child{border-bottom:0}.t07-chart-grid{grid-template-columns:1fr}}
++@media(max-width:780px){.t07-controls{width:100%;justify-content:flex-start!important}.t07-controls select{width:100%}.t07-meta{grid-template-columns:repeat(2,1fr)}.t07-meta>div:nth-child(even){border-right:0}.t07-bottom{grid-template-columns:1fr}}
+--- a/software/ground-station/server.py
++++ b/software/ground-station/server.py
+@@ -15,10 +15,13 @@
+ import threading
+ import time
+ import uuid
++from types import SimpleNamespace
+ from collections import deque
+ from datetime import datetime
+ from pathlib import Path
+ from typing import Any
++
++from t07_power import T07Manager
+ 
+ from fastapi import FastAPI, HTTPException, WebSocket
+ from fastapi.responses import FileResponse, Response
+@@ -44,9 +47,12 @@
+ COMMAND_NAMES = (
+     "ping", "get_status", "set_mode", "set_blackout", "take_photo", "dump_logs",
+     "set_battery_mv", "set_auto_photo", "get_photo", "arm_camera",
++    "set_obc_power", "ina_zero", "ina_status", "ina_rescan", "t07_set_profile",
++    "t07_run_operation",
+ )
+ MODE_NAMES = {1: "BENCH", 2: "AUTONOMOUS", 3: "SAFE"}
+ CSV_FIELDS = ["timestamp", "type", "sensor", "value", "x", "y", "z", "adc", "seq", "payload"]
++t07 = T07Manager(BASE.parent / "results")
+ 
+ 
+ def load_firmware_config() -> dict[str, Any]:
+@@ -374,7 +380,11 @@
+ 
+     def ingest(self, packet: dict[str, Any], raw_line: str | None = None) -> None:
+         kind = str(packet.get("type", "unknown"))
++        t07.ingest(packet)
++        if kind in {"power_sample", "power_sample_error", "ina226_info", "ina226_status", "ina226_zero"}:
++            return
+         now = time.time()
++        received_photo = None
+         with self.lock:
+             self.packet_counts[kind] = self.packet_counts.get(kind, 0) + 1
+             if kind not in {"photo_chunk", "heartbeat", "ntc", "imu"}:
+@@ -572,9 +582,13 @@
+                     self._event("error" if self.photo.error else "photo", message)
+                 if kind == "photo_end":
+                     self._record(kind, value=packet.get("photo_id"), payload=packet)
++                    if message and not self.photo.error and self.photo.last_stats:
++                        received_photo = {"type": "photo_received", **self.photo.last_stats}
+             elif kind in ("error", "ntc_error", "orphan_response"):
+                 self._event("error", f"{kind}: {packet.get('message', packet)}")
+                 self._record(kind, payload=packet)
++        if received_photo:
++            t07.ingest(received_photo)
+ 
+     def ingest_line(self, line: str) -> None:
+         line = line.strip()
+@@ -687,6 +701,7 @@
+                     "orbit": self._orbit_status(), "firmware_config": dict(FIRMWARE_CONFIG),
+                     "operations": list(self.operations),
+                     "protocol_gaps": list(PROTOCOL_GAPS),
++                    "t07": t07.snapshot(),
+                     "session": self.session_file.name if self.session_file else None,
+                     "last_data_time": self.last_data_time}
+ 
+@@ -697,6 +712,7 @@
+ class DeviceController:
+     def __init__(self) -> None:
+         self.lock = threading.RLock()
++        self.serial_write_lock = threading.Lock()
+         self.stop = threading.Event()
+         self.reader: threading.Thread | None = None
+         self.device: Any = None
+@@ -740,7 +756,8 @@
+         with self.lock:
+             self._stop_locked()
+             try:
+-                device = serial.Serial(port, BAUD, timeout=0.25, write_timeout=0.5)
++                device = serial.Serial(port, BAUD, timeout=0.25, write_timeout=0.5,
++                                       exclusive=True)
+             except Exception as exc:
+                 state.set_link("error", False, port, str(exc))
+                 raise ValueError(f"Otwarcie USB nie powiodło się: {exc}") from exc
+@@ -753,8 +770,14 @@
+             self.reader.start()
+ 
+     def _serial_loop(self, device: Any, stop: threading.Event, port: str) -> None:
++        next_heartbeat = 0.0
+         while not stop.is_set():
+             try:
++                now = time.monotonic()
++                if now >= next_heartbeat:
++                    with self.serial_write_lock:
++                        device.write(b'{"type":"host_heartbeat"}\n')
++                    next_heartbeat = now + 1.0
+                 raw = device.readline()
+                 if raw:
+                     if len(raw) > 16384:
+@@ -807,7 +830,9 @@
+             name = request.name
+             if name not in COMMAND_NAMES:
+                 raise ValueError("Nieobsługiwana komenda")
+-            if name not in state.snapshot()["capabilities"]:
++            with state.lock:
++                supported = name in state.capabilities
++            if not supported:
+                 raise ValueError("ESP32 nie ogłosił obsługi tej komendy — zresetuj ESP32, aby ponowić handshake")
+             payload: dict[str, Any] = {"type": "command", "id": "gs-" + uuid.uuid4().hex[:12], "name": name}
+             if name == "set_mode":
+@@ -818,6 +843,22 @@
+                 if not isinstance(request.value, (int, bool)) or request.value not in (0, 1):
+                     raise ValueError("Wymagana wartość 0 lub 1")
+                 payload["value"] = int(request.value)
++            elif name == "set_obc_power":
++                if not isinstance(request.value, (int, bool)) or request.value not in (0, 1):
++                    raise ValueError("Wymagana wartość 0 lub 1")
++                payload["value"] = int(request.value)
++            elif name == "ina_zero":
++                if type(request.value) is not int or not 20 <= request.value <= 2000:
++                    raise ValueError("Liczba próbek zerowania: 20–2000")
++                payload["value"] = request.value
++            elif name == "t07_set_profile":
++                if type(request.value) is not int or request.value not in (0, 1):
++                    raise ValueError("Profil T07: 0 normalny, 1 bazowy")
++                payload["value"] = request.value
++            elif name == "t07_run_operation":
++                if type(request.value) is not int or not 1 <= request.value <= 8:
++                    raise ValueError("Operacja T07: 1–8")
++                payload["value"] = request.value
+             elif name == "set_battery_mv":
+                 if type(request.value) is not int or not 2500 <= request.value <= 4500:
+                     raise ValueError("Wartość symulowana: 2500–4500 mV")
+@@ -833,7 +874,8 @@
+                 if self.device is None:
+                     raise ValueError("Port USB został zamknięty")
+                 try:
+-                    self.device.write((json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8"))
++                    with self.serial_write_lock:
++                        self.device.write((json.dumps(payload, separators=(",", ":")) + "\n").encode("utf-8"))
+                 except Exception as exc:
+                     raise ValueError(f"Nie udało się wysłać komendy: {exc}") from exc
+                 state.log("tx", f"{name} · id={payload['id']} · wysłano przez USB (bez potwierdzenia)")
+@@ -875,7 +917,9 @@
+ 
+ 
+ controller = DeviceController()
+-app = FastAPI(title="SilesiaSat1 Mission Control", version="4.0.0")
++t07.set_command_sender(lambda name, value=None, mode=None: controller.command(
++    SimpleNamespace(name=name, value=value, mode=mode)))
++app = FastAPI(title="SilesiaSat1 T07 Energy Lab", version="7.0.0")
+ app.mount("/assets", StaticFiles(directory=str(FRONTEND)), name="assets")
+ 
+ 
+@@ -888,6 +932,10 @@
+     name: str
+     mode: str | None = None
+     value: int | bool | None = None
++
++
++class T07StartRequest(BaseModel):
++    scenario: str
+ 
+ 
+ @app.get("/")
+@@ -936,6 +984,64 @@
+     except ValueError as exc:
+         raise HTTPException(status_code=409, detail=str(exc)) from exc
+     return {"ok": True, "id": command_id, "status": "sent_not_confirmed"}
++
++
++@app.get("/api/t07")
++def t07_status() -> dict[str, Any]:
++    return t07.snapshot()
++
++
++@app.post("/api/t07/start")
++def t07_start(request: T07StartRequest) -> dict[str, Any]:
++    try:
++        return t07.start(request.scenario, controller.mode)
++    except ValueError as exc:
++        raise HTTPException(status_code=409, detail=str(exc)) from exc
++
++
++@app.post("/api/t07/stop")
++def t07_stop() -> dict[str, bool]:
++    t07.stop()
++    return {"ok": True}
++
++
++@app.post("/api/t07/compare")
++def t07_compare() -> dict[str, Any]:
++    try:
++        path = t07.compare()
++    except ValueError as exc:
++        raise HTTPException(status_code=409, detail=str(exc)) from exc
++    return {"ok": True, "directory": str(path)}
++
++
++@app.get("/api/t07/files")
++def t07_files() -> dict[str, Any]:
++    with t07.lock:
++        root = t07.run_dir
++    if not root or not root.is_dir():
++        return {"files": []}
++    files = []
++    for path in sorted(p for p in root.rglob("*") if p.is_file()):
++        relative = path.relative_to(root).as_posix()
++        files.append({"name": relative, "size": path.stat().st_size,
++                      "url": "/api/t07/files/" + relative})
++    return {"files": files, "run_dir": str(root)}
++
++
++@app.get("/api/t07/files/{relative_path:path}")
++def t07_file(relative_path: str) -> FileResponse:
++    with t07.lock:
++        root = t07.run_dir
++    if not root:
++        raise HTTPException(status_code=404, detail="Brak badania T07")
++    try:
++        path = (root / relative_path).resolve()
++        path.relative_to(root.resolve())
++    except (ValueError, OSError):
++        raise HTTPException(status_code=404, detail="Nieprawidłowa ścieżka")
++    if not path.is_file():
++        raise HTTPException(status_code=404, detail="Plik nie istnieje")
++    return FileResponse(path, filename=path.name)
+ 
+ 
+ @app.get("/api/export.csv")
+@@ -1009,6 +1115,6 @@
+     try:
+         while True:
+             await websocket.send_json(state.snapshot())
+-            await asyncio.sleep(.6)
++            await asyncio.sleep(.25)
+     except Exception:
+         return
+--- /dev/null
++++ b/software/ground-station/t07_power.py
+@@ -0,0 +1,891 @@
++"""T07 power acquisition and scenario automation.
++
++Only real INA226 packets are accepted.  There is deliberately no demo data path.
++"""
++from __future__ import annotations
++
++import csv
++import json
++import math
++import statistics
++import struct
++import threading
++import time
++import uuid
++import zlib
++from collections import deque
++from datetime import datetime
++from pathlib import Path
++from typing import Any, Callable
++
++
++SCENARIOS: dict[str, dict[str, Any]] = {
++    "T07.1": {"name": "Rozruch OBC", "repeats": 3, "duration_s": 20},
++    "T07.2": {"name": "Pobór bazowy", "repeats": 3, "duration_s": 60},
++    "T07.3": {"name": "Aktywność podsystemów", "repeats": 3, "duration_s": None},
++    "T07.4": {"name": "Tryb BENCH", "repeats": 3, "duration_s": 60},
++    "T07.5": {"name": "Tryb SAFE", "repeats": 3, "duration_s": 60},
++    "T07.6": {"name": "Obrazowanie", "repeats": 3, "duration_s": None},
++    "T07.7": {"name": "Tryb AUTONOMOUS", "repeats": 3, "orbits": 5, "orbit_s": 90},
++    "T07.8": {"name": "Porównanie energetyczne", "analysis_only": True},
++}
++
++SCENARIO_DIRS = {
++    "T07.1": "T07.1_boot", "T07.2": "T07.2_baseline",
++    "T07.3": "T07.3_subsystems", "T07.4": "T07.4_bench",
++    "T07.5": "T07.5_safe", "T07.6": "T07.6_imaging",
++    "T07.7": "T07.7_autonomous", "T07.8": "T07.8_comparison",
++}
++
++OP_NAMES = {
++    0: "profile", 1: "accelerometer", 2: "gyroscope", 3: "imu_acc_gyro",
++    4: "can_burst", 5: "eeprom_read", 6: "eeprom_write",
++    7: "microsd_read", 8: "microsd_write",
++}
++
++RAW_FIELDS = [
++    "pc_time_iso", "pc_monotonic_ns", "esp_us", "seq", "scenario", "trial",
++    "stage", "bus_uV", "shunt_uV", "current_uA", "current_raw_uA",
++    "power_uW", "power_reg_uW", "offset_uA", "shunt_raw", "current_raw",
++    "mask", "math_overflow", "saturated", "missing_before",
++    "firmware_missed_deadlines",
++]
++
++
++def _iso() -> str:
++    return datetime.now().astimezone().isoformat(timespec="milliseconds")
++
++
++def _finite(value: Any) -> float | None:
++    try:
++        value = float(value)
++        return value if math.isfinite(value) else None
++    except (TypeError, ValueError, OverflowError):
++        return None
++
++
++class RunningStats:
++    def __init__(self) -> None:
++        self.n = 0
++        self.mean = 0.0
++        self.m2 = 0.0
++        self.minimum = math.inf
++        self.maximum = -math.inf
++
++    def add(self, x: float) -> None:
++        self.n += 1
++        delta = x - self.mean
++        self.mean += delta / self.n
++        self.m2 += delta * (x - self.mean)
++        self.minimum = min(self.minimum, x)
++        self.maximum = max(self.maximum, x)
++
++    def result(self) -> dict[str, float | int | None]:
++        return {
++            "n": self.n,
++            "min": self.minimum if self.n else None,
++            "mean": self.mean if self.n else None,
++            "max": self.maximum if self.n else None,
++            "stddev": math.sqrt(self.m2 / (self.n - 1)) if self.n > 1 else 0.0 if self.n else None,
++        }
++
++
++class CommandRejected(RuntimeError):
++    """A device explicitly rejected a command, rather than losing its reply."""
++
++
++class T07Manager:
++    def __init__(self, results_root: Path) -> None:
++        self.results_root = Path(results_root)
++        self.results_root.mkdir(parents=True, exist_ok=True)
++        self.lock = threading.RLock()
++        self.command_sender: Callable[[str, int | None, str | None], str] | None = None
++        self.stop_event = threading.Event()
++        self.worker: threading.Thread | None = None
++        self.active = False
++        self.scenario: str | None = None
++        self.run_dir: Path | None = None
++        self.trial_dir: Path | None = None
++        self.trial = 0
++        self.stage = "idle"
++        self.progress = 0.0
++        self.status = "gotowy"
++        self.error: str | None = None
++        self.latest: dict[str, Any] = {}
++        self.ina_info: dict[str, Any] = {}
++        self.i2c_devices: list[dict[str, Any]] = []
++        self.i2c_registers: list[dict[str, Any]] = []
++        self.ina_seen_at = 0.0
++        self.history: deque[dict[str, Any]] = deque(maxlen=6000)
++        self.events: deque[dict[str, Any]] = deque(maxlen=400)
++        self.responses: dict[str, dict[str, Any]] = {}
++        self.response_event = threading.Condition(self.lock)
++        self.camera_result: dict[str, Any] | None = None
++        self.saved_photo_id: int | None = None
++        self.host_photos: dict[int, dict[str, Any]] = {}
++        self.operation_results: dict[int, int] = {}
++        self.profile_result: int | None = None
++        self.obc_heartbeat: dict[str, Any] = {}
++        self.obc_heartbeat_at = 0.0
++        self.continue_on_error = False
++        self.obc_initialized = threading.Event()
++        self.raw_handle: Any = None
++        self.raw_writer: csv.DictWriter | None = None
++        self.events_handle: Any = None
++        self.events_writer: csv.DictWriter | None = None
++        self.current_stats = RunningStats()
++        self.power_stats = RunningStats()
++        self.energy_j = 0.0
++        self.covered_s = 0.0
++        self.first_esp_us: int | None = None
++        self.last_esp_us: int | None = None
++        self.last_seq: int | None = None
++        self.last_power_w: float | None = None
++        self.samples = 0
++        self.missing_samples = 0
++        self.read_errors = 0
++        self.saturation_samples = 0
++        self.math_overflow_samples = 0
++        self.integration_gaps = 0
++        self.stage_energy_start = 0.0
++        self.operation_rows: list[dict[str, Any]] = []
++        self.trial_summaries: list[dict[str, Any]] = []
++        self.plot_points: list[dict[str, float]] = []
++        self.last_history_seq: int | None = None
++        self.orbit_start_energy: dict[int, float] = {}
++        self.orbit_rows: list[dict[str, Any]] = []
++
++    def set_command_sender(self, sender: Callable[[str, int | None, str | None], str]) -> None:
++        self.command_sender = sender
++
++    def _event(self, name: str, detail: str = "", source: str = "ground_station") -> None:
++        item = {"pc_time_iso": _iso(), "pc_monotonic_ns": time.monotonic_ns(),
++                "scenario": self.scenario or "", "trial": self.trial,
++                "stage": self.stage, "event": name, "detail": detail, "source": source,
++                "energy_j_at_event": round(self.energy_j, 9),
++                "elapsed_s": round(self.covered_s, 6)}
++        self.events.append(item)
++        if self.events_writer:
++            self.events_writer.writerow(item)
++            self.events_handle.flush()
++
++    def ingest(self, packet: dict[str, Any]) -> None:
++        kind = str(packet.get("type", ""))
++        with self.lock:
++            if kind == "i2c_scan_start":
++                self.i2c_devices = []
++                self.i2c_registers = []
++                self.ina_info.update(packet)
++                self.ina_info.update({"state": "scanning", "present": False})
++                self.ina_seen_at = time.monotonic()
++                self._event(kind, json.dumps(packet, ensure_ascii=False), "ESP32_AZ")
++                return
++            if kind == "i2c_scan_device":
++                address = int(packet.get("address", 0) or 0)
++                if 0x08 <= address <= 0x77 and not any(
++                        int(item.get("address", -1)) == address for item in self.i2c_devices):
++                    self.i2c_devices.append(dict(packet))
++                    self.i2c_devices.sort(key=lambda item: int(item.get("address", 0)))
++                return
++            if kind == "i2c_register_diag":
++                address = int(packet.get("address", 0) or 0)
++                register = int(packet.get("register", 0) or 0)
++                self.i2c_registers = [item for item in self.i2c_registers
++                                      if not (int(item.get("address", -1)) == address and
++                                              int(item.get("register", -1)) == register)]
++                self.i2c_registers.append(dict(packet))
++                self.i2c_registers.sort(
++                    key=lambda item: (int(item.get("address", 0)), int(item.get("register", 0))))
++                return
++            if kind == "i2c_scan_complete":
++                self.ina_info.update(packet)
++                self.ina_info["scan_addresses"] = [
++                    item.get("address_hex", f"0x{int(item.get('address', 0)):02X}")
++                    for item in self.i2c_devices
++                ]
++                self.ina_seen_at = time.monotonic()
++                self._event(kind, json.dumps(packet, ensure_ascii=False), "ESP32_AZ")
++                return
++            if kind == "ina226_sampling":
++                self.ina_info.update({
++                    "actual_sample_hz": packet.get("actual_hz"),
++                    "actual_sample_millihz": packet.get("actual_millihz"),
++                    "sampling_attempts": packet.get("attempts"),
++                    "sampling_successes": packet.get("successful_samples"),
++                    "sampling_read_errors": packet.get("read_errors"),
++                    "sampling_window_us": packet.get("window_us"),
++                })
++                self.ina_seen_at = time.monotonic()
++                return
++            if kind in {"ina226_info", "ina226_status", "ina226_zero"}:
++                self.ina_info.update(packet)
++                self.ina_info["scan_addresses"] = [
++                    item.get("address_hex", f"0x{int(item.get('address', 0)):02X}")
++                    for item in self.i2c_devices
++                ]
++                self.ina_seen_at = time.monotonic()
++                self._event(kind, json.dumps(packet, ensure_ascii=False), "ESP32_AZ")
++                return
++            if kind == "power_sample_error":
++                self.read_errors += 1
++                self._event("power_sample_error", str(packet.get("reason", "unknown")), "INA226")
++                return
++            if kind == "response":
++                request_id = str(packet.get("id", ""))
++                if request_id:
++                    self.responses[request_id] = dict(packet)
++                    self.response_event.notify_all()
++            if kind == "camera_diag":
++                stage = int(packet.get("stage_code", 0) or 0)
++                names = {2: "camera_power_on", 4: "esp32s3_boot", 7: "photo_capture",
++                         9: "sd_file_open", 10: "sd_jpeg_write", 11: "sd_sync",
++                         12: "camera_power_off", 13: "photo_saved", 14: "camera_error"}
++                if stage in names:
++                    self._event(names[stage], str(packet.get("detail", "")), "OBC_camera_diag")
++                if stage in (13, 14):
++                    self.camera_result = dict(packet)
++                    if stage == 13 and packet.get("result") == 0:
++                        self.saved_photo_id = int(packet.get("detail", 0))
++            elif kind == "mission_event":
++                code = int(packet.get("code", 0) or 0)
++                if code == 2:
++                    self._event("mode_change", str(packet.get("mode", "")), "OBC_event")
++                elif code == 7 and self.stage in {"imaging", "can_photo_transfer"}:
++                    self.saved_photo_id = int(packet.get("value", 0))
++                elif code == 13:
++                    self._event("can_photo_tx_done", str(packet.get("value", "")), "OBC_event")
++                elif code == 14:
++                    self._event("can_photo_tx_error", str(packet.get("value", "")), "OBC_event")
++            elif kind == "photo_received" and self.raw_writer:
++                photo_id = int(packet["photo_id"])
++                self.host_photos[photo_id] = dict(packet)
++                self._event("host_photo_received", str(photo_id), "ground_station")
++            elif kind == "t07_marker":
++                op = int(packet.get("operation", 0) or 0)
++                phase = int(packet.get("phase", 0) or 0)
++                if phase == 2:
++                    self.operation_results[op] = int(packet.get("status", 1))
++                if op == 0 and phase in (1, 2):
++                    self.profile_result = 1 if phase == 1 else 0
++                self._event(f"{OP_NAMES.get(op, 'operation')}_{'start' if phase == 1 else 'end'}",
++                            f"status={packet.get('status')};obc_ms={packet.get('obc_ms')}", "OBC_T07")
++            elif (kind == "mission_time" and self.active and self.scenario == "T07.7"
++                  and self.stage == "five_orbits_autonomous"):
++                orbit = int(packet.get("orbit_number", 0) or 0)
++                if 0 < orbit <= SCENARIOS["T07.7"]["orbits"] and orbit not in self.orbit_start_energy:
++                    if self.orbit_start_energy:
++                        previous = max(self.orbit_start_energy)
++                        self.orbit_rows.append({"trial": self.trial, "orbit": previous,
++                                                "energy_j": self.energy_j - self.orbit_start_energy[previous],
++                                                "energy_mWh": (self.energy_j - self.orbit_start_energy[previous]) / 3.6})
++                    self.orbit_start_energy[orbit] = self.energy_j
++                    self._event("orbit_start", str(orbit), "OBC_mission_time")
++            elif kind == "heartbeat":
++                self.obc_heartbeat = dict(packet)
++                self.obc_heartbeat_at = time.monotonic()
++                if (self.active and self.scenario == "T07.1" and self.stage == "boot"
++                        and int(packet.get("flags", 0)) & 1 and int(packet.get("uptime_s", 999)) <= 60
++                        and not self.obc_initialized.is_set()):
++                    self._event("obc_initialized", f"uptime_s={packet.get('uptime_s')}", "OBC_heartbeat")
++                    self.obc_initialized.set()
++
++            if kind != "power_sample":
++                return
++            self._ingest_sample(packet)
++
++    def _ingest_sample(self, packet: dict[str, Any]) -> None:
++        current_ua = _finite(packet.get("current_uA"))
++        power_uw = _finite(packet.get("power_uW"))
++        esp_us = int(packet.get("esp_us", 0) or 0)
++        seq = int(packet.get("seq", 0) or 0)
++        if current_ua is None or power_uw is None or esp_us <= 0:
++            self.read_errors += 1
++            return
++        missing = 0
++        if self.last_seq is not None:
++            missing = (seq - self.last_seq - 1) & 0xFFFFFFFF
++            if missing > 1000000:
++                missing = 0
++            self.missing_samples += missing
++        power_w = power_uw / 1_000_000.0
++        if self.last_esp_us is not None and self.last_power_w is not None:
++            dt = ((esp_us - self.last_esp_us) & 0xFFFFFFFF) / 1_000_000.0
++            if 0 < dt <= 0.100:
++                self.energy_j += (self.last_power_w + power_w) * 0.5 * dt
++                self.covered_s += dt
++            elif dt > 0.100:
++                self.integration_gaps += 1
++                self._event("integration_gap", f"dt_s={dt:.6f}", "INA226")
++        if self.first_esp_us is None:
++            self.first_esp_us = esp_us
++        self.last_esp_us, self.last_seq, self.last_power_w = esp_us, seq, power_w
++        self.samples += 1
++        self.current_stats.add(current_ua / 1000.0)
++        self.power_stats.add(power_uw / 1000.0)
++        if bool(packet.get("saturated")):
++            self.saturation_samples += 1
++        if bool(packet.get("math_overflow")):
++            self.math_overflow_samples += 1
++        self.latest = {**packet, "pc_time_iso": _iso(), "energy_j": self.energy_j,
++                       "energy_mWh": self.energy_j / 3.6}
++
++        # 40 Hz visualization from a 200 Hz raw stream; no decimation in CSV/statistics.
++        if self.last_history_seq is None or ((seq - self.last_history_seq) & 0xFFFFFFFF) >= 5:
++            t_s = self.covered_s
++            point = {"t": t_s, "current_mA": current_ua / 1000.0,
++                     "voltage_V": float(packet.get("bus_uV", 0)) / 1_000_000.0,
++                     "power_mW": power_uw / 1000.0, "energy_mWh": self.energy_j / 3.6}
++            self.history.append(point)
++            if self.active:
++                self.plot_points.append(point)
++            self.last_history_seq = seq
++
++        if self.active and self.raw_writer:
++            row = {key: "" for key in RAW_FIELDS}
++            row.update({key: packet.get(key, "") for key in RAW_FIELDS})
++            row.update({"pc_time_iso": self.latest["pc_time_iso"],
++                        "pc_monotonic_ns": time.monotonic_ns(), "scenario": self.scenario,
++                        "trial": self.trial, "stage": self.stage, "missing_before": missing,
++                        "firmware_missed_deadlines": packet.get("missed_deadlines", 0)})
++            self.raw_writer.writerow(row)
++            if self.samples % 100 == 0:
++                self.raw_handle.flush()
++
++    def _reset_trial_stats(self) -> None:
++        self.current_stats = RunningStats()
++        self.power_stats = RunningStats()
++        self.energy_j = self.covered_s = 0.0
++        self.first_esp_us = self.last_esp_us = self.last_seq = None
++        self.last_power_w = None
++        self.samples = self.missing_samples = self.read_errors = 0
++        self.saturation_samples = self.math_overflow_samples = 0
++        self.integration_gaps = 0
++        self.operation_rows = []
++        self.plot_points = []
++        self.orbit_start_energy = {}
++        self.orbit_rows = []
++
++    def _open_trial(self, number: int) -> None:
++        with self.lock:
++            self._close_files()
++            self.trial = number
++            self.stage = "setup"
++            self.camera_result = None
++            self.saved_photo_id = None
++            self.host_photos.clear()
++            self.operation_results.clear()
++            assert self.run_dir is not None
++            self.trial_dir = self.run_dir / f"trial_{number:02d}"
++            self.trial_dir.mkdir(parents=True, exist_ok=False)
++            self._reset_trial_stats()
++            self.raw_handle = (self.trial_dir / "T07_raw.csv").open("w", newline="", encoding="utf-8")
++            self.raw_writer = csv.DictWriter(self.raw_handle, fieldnames=RAW_FIELDS)
++            self.raw_writer.writeheader()
++            event_fields = ["pc_time_iso", "pc_monotonic_ns", "scenario", "trial", "stage",
++                            "event", "detail", "source", "energy_j_at_event", "elapsed_s"]
++            self.events_handle = (self.trial_dir / "T07_events.csv").open("w", newline="", encoding="utf-8")
++            self.events_writer = csv.DictWriter(self.events_handle, fieldnames=event_fields)
++            self.events_writer.writeheader()
++            config = {"test": self.scenario, "scenario": SCENARIOS[self.scenario or "T07.1"],
++                      "trial": number, "created_at": _iso(), "simulated": False,
++                      "ina226": self.ina_info, "raw_sample_target_hz": 200,
++                      "energy_integration": "trapezoidal; gaps >100 ms not bridged",
++                      "current_scope": "total OBC board plus imaging section through 0.1 ohm shunt"}
++            (self.trial_dir / "T07_configuration.json").write_text(
++                json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8")
++            self._event("trial_start", f"trial={number}")
++
++    def _close_files(self) -> None:
++        for handle_name in ("raw_handle", "events_handle"):
++            handle = getattr(self, handle_name)
++            if handle:
++                handle.flush()
++                handle.close()
++                setattr(self, handle_name, None)
++        self.raw_writer = self.events_writer = None
++
++    def _finish_trial(self, status: str = "ok", error: str | None = None) -> None:
++        with self.lock:
++            if not self.trial_dir:
++                return
++            if self.orbit_start_energy:
++                orbit = max(self.orbit_start_energy)
++                self.orbit_rows.append({"trial": self.trial, "orbit": orbit,
++                                        "energy_j": self.energy_j - self.orbit_start_energy[orbit],
++                                        "energy_mWh": (self.energy_j - self.orbit_start_energy[orbit]) / 3.6})
++            self._event("trial_end", f"samples={self.samples}")
++            self._derive_event_operations()
++            baseline = next((r for r in self.operation_rows if r.get("operation") == "baseline_reference"), None)
++            baseline_w = (baseline["energy_J"] / baseline["duration_s"]) if baseline and baseline.get("duration_s") else 0.0
++            for row in self.operation_rows:
++                gross = float(row.get("energy_J", 0.0) or 0.0)
++                duration = float(row.get("duration_s", 0.0) or 0.0)
++                row["share_of_trial_pct"] = gross / self.energy_j * 100.0 if self.energy_j else 0.0
++                if self.scenario == "T07.3" and row.get("operation") != "baseline_reference":
++                    corrected = gross - baseline_w * duration
++                    row["baseline_corrected_energy_J"] = corrected
++                    row["baseline_corrected_energy_mWh"] = corrected / 3.6
++            summary = {**self._summary(), "status": status, "error": error,
++                       "photos_received": len(self.host_photos)}
++            (self.trial_dir / "T07_photos.json").write_text(
++                json.dumps(list(self.host_photos.values()), ensure_ascii=False, indent=2), encoding="utf-8")
++            self.trial_summaries.append(summary)
++            self._write_dict_csv(self.trial_dir / "T07_summary.csv", [summary])
++            self._write_dict_csv(self.trial_dir / "T07_operations.csv", self.operation_rows)
++            self._write_dict_csv(self.trial_dir / "T07_orbits.csv", self.orbit_rows)
++            (self.trial_dir / "T07_summary.json").write_text(
++                json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
++            self._write_charts(self.trial_dir)
++            self._close_files()
++
++    def _derive_event_operations(self) -> None:
++        if self.scenario != "T07.6":
++            return
++        names = {"camera_power_on", "esp32s3_boot", "photo_capture", "sd_file_open",
++                 "sd_jpeg_write", "sd_sync", "camera_power_off", "photo_saved",
++                 "can_photo_tx_done", "can_photo_tx_error"}
++        milestones = [e for e in self.events if e.get("scenario") == self.scenario and
++                      e.get("trial") == self.trial and e.get("event") in names]
++        for start, end in zip(milestones, milestones[1:]):
++            duration = max(0.0, float(end.get("elapsed_s", 0))-float(start.get("elapsed_s", 0)))
++            energy = float(end.get("energy_j_at_event", 0))-float(start.get("energy_j_at_event", 0))
++            self.operation_rows.append({"trial": self.trial,
++                                        "operation": f"{start['event']} -> {end['event']}",
++                                        "duration_s": duration, "energy_J": energy,
++                                        "energy_mWh": energy/3.6})
++
++    def _summary(self) -> dict[str, Any]:
++        current, power = self.current_stats.result(), self.power_stats.result()
++        elapsed = self.covered_s
++        expected = max(0, self.samples + self.missing_samples)
++        return {
++            "scenario": self.scenario, "scenario_name": SCENARIOS.get(self.scenario or "", {}).get("name"),
++            "trial": self.trial, "samples": self.samples, "missing_samples": self.missing_samples,
++            "coverage_pct": self.samples / expected * 100.0 if expected else 0.0,
++            "read_errors": self.read_errors, "saturation_samples": self.saturation_samples,
++            "integration_gaps": self.integration_gaps,
++            "math_overflow_samples": self.math_overflow_samples, "measured_duration_s": elapsed,
++            "current_min_mA": current["min"], "current_mean_mA": current["mean"],
++            "current_max_mA": current["max"], "current_stddev_mA": current["stddev"],
++            "power_min_mW": power["min"], "power_mean_mW": power["mean"],
++            "power_max_mW": power["max"], "power_stddev_mW": power["stddev"],
++            "energy_J": self.energy_j, "energy_mWh": self.energy_j / 3.6,
++            "valid_no_saturation": self.saturation_samples == 0 and self.math_overflow_samples == 0,
++        }
++
++    @staticmethod
++    def _write_dict_csv(path: Path, rows: list[dict[str, Any]]) -> None:
++        if not rows:
++            path.write_text("", encoding="utf-8")
++            return
++        fields: list[str] = []
++        for row in rows:
++            for key in row:
++                if key not in fields:
++                    fields.append(key)
++        with path.open("w", newline="", encoding="utf-8") as handle:
++            writer = csv.DictWriter(handle, fieldnames=fields)
++            writer.writeheader(); writer.writerows(rows)
++
++    def _write_charts(self, directory: Path) -> None:
++        series = [("current_mA", "Prad [mA]"), ("voltage_V", "Napiecie [V]"),
++                  ("power_mW", "Moc [mW]"), ("energy_mWh", "Energia [mWh]")]
++        for key, label in series:
++            points = [(p["t"], p[key]) for p in self.plot_points if key in p]
++            self._svg(directory / f"T07_{key}.svg", points, label)
++            self._png(directory / f"T07_{key}.png", points)
++
++    @staticmethod
++    def _scaled(points: list[tuple[float, float]], width: int, height: int) -> list[tuple[int, int]]:
++        if not points:
++            return []
++        xs, ys = [p[0] for p in points], [p[1] for p in points]
++        xmin, xmax, ymin, ymax = min(xs), max(xs), min(ys), max(ys)
++        if xmax == xmin: xmax += 1.0
++        if ymax == ymin: ymax += 1.0
++        return [(40 + int((x-xmin)/(xmax-xmin)*(width-60)),
++                 15 + int((ymax-y)/(ymax-ymin)*(height-45))) for x, y in points]
++
++    @classmethod
++    def _svg(cls, path: Path, points: list[tuple[float, float]], label: str) -> None:
++        w, h = 1200, 500
++        xy = cls._scaled(points, w, h)
++        poly = " ".join(f"{x},{y}" for x, y in xy)
++        path.write_text(
++            f'<svg xmlns="http://www.w3.org/2000/svg" width="{w}" height="{h}" viewBox="0 0 {w} {h}">'
++            f'<rect width="100%" height="100%" fill="#071019"/><path d="M40 15V455H1180" stroke="#607788" fill="none"/>'
++            f'<polyline points="{poly}" fill="none" stroke="#2fd6c9" stroke-width="2"/>'
++            f'<text x="45" y="35" fill="#e6f4f3" font-family="sans-serif">{label}</text>'
++            f'<text x="1050" y="485" fill="#9ab0bd" font-family="sans-serif">czas [s]</text></svg>',
++            encoding="utf-8")
++
++    @classmethod
++    def _png(cls, path: Path, points: list[tuple[float, float]]) -> None:
++        w, h = 1200, 500
++        pixels = bytearray([7, 16, 25] * w * h)
++        def pixel(x: int, y: int, rgb: tuple[int, int, int]) -> None:
++            if 0 <= x < w and 0 <= y < h:
++                i = (y*w+x)*3; pixels[i:i+3] = bytes(rgb)
++        for y in range(15, 456): pixel(40, y, (96,119,136))
++        for x in range(40, 1181): pixel(x, 455, (96,119,136))
++        xy = cls._scaled(points, w, h)
++        for (x0, y0), (x1, y1) in zip(xy, xy[1:]):
++            steps = max(abs(x1-x0), abs(y1-y0), 1)
++            for i in range(steps+1):
++                pixel(round(x0+(x1-x0)*i/steps), round(y0+(y1-y0)*i/steps), (47,214,201))
++        raw = b"".join(b"\x00" + bytes(pixels[y*w*3:(y+1)*w*3]) for y in range(h))
++        def chunk(name: bytes, data: bytes) -> bytes:
++            return struct.pack(">I", len(data))+name+data+struct.pack(">I", zlib.crc32(name+data)&0xffffffff)
++        path.write_bytes(b"\x89PNG\r\n\x1a\n"+chunk(b"IHDR", struct.pack(">IIBBBBB",w,h,8,2,0,0,0))+
++                         chunk(b"IDAT", zlib.compress(raw, 6))+chunk(b"IEND", b""))
++
++    def _send(self, name: str, value: int | None = None, mode: str | None = None,
++              timeout: float = 15.0) -> dict[str, Any]:
++        if not self.command_sender:
++            raise RuntimeError("Brak połączenia z kontrolerem komend")
++        request_id = self.command_sender(name, value, mode)
++        end = time.monotonic() + timeout
++        with self.response_event:
++            while not self.stop_event.is_set() and time.monotonic() < end:
++                response = self.responses.pop(request_id, None)
++                if response is not None:
++                    if response.get("status") != "ok":
++                        if response.get("status") != "timeout":
++                            raise CommandRejected(f"{name}: {response.get('message', response.get('status'))}")
++                        raise RuntimeError(f"{name}: {response.get('message', response.get('status'))}")
++                    return response
++                self.response_event.wait(timeout=min(.25, end-time.monotonic()))
++        raise RuntimeError(f"{name}: brak potwierdzenia w {timeout:g} s")
++
++    def _run_operation(self, operation: int) -> None:
++        # A long SD operation can outlast the ESP32's command reply window.
++        # Its end marker confirms completion without repeating a write.
++        try:
++            self._send("t07_run_operation", operation, timeout=40)
++        except CommandRejected:
++            raise
++        except RuntimeError as exc:
++            deadline = time.monotonic() + 40
++            while not self.stop_event.is_set() and time.monotonic() < deadline:
++                with self.lock:
++                    result = self.operation_results.get(operation)
++                if result == 0:
++                    return
++                if result is not None:
++                    break
++                self.stop_event.wait(.2)
++            raise RuntimeError(f"{OP_NAMES[operation]}: {exc}") from exc
++
++    def _profile(self, value: int) -> None:
++        requested = time.monotonic()
++        with self.lock:
++            self.profile_result = None
++        try:
++            self._send("t07_set_profile", value)
++        except CommandRejected:
++            raise
++        except RuntimeError as exc:
++            deadline = requested + 65
++            while not self.stop_event.is_set() and time.monotonic() < deadline:
++                with self.lock:
++                    if self.profile_result == value:
++                        return
++                    if (value == 0 and self.obc_heartbeat_at >= requested
++                            and self.obc_heartbeat.get("mode") == 1
++                            and int(self.obc_heartbeat.get("flags", 0)) & 1):
++                        return
++                self.stop_event.wait(.2)
++            raise RuntimeError(f"Nie potwierdzono profilu T07 {value}: {exc}") from exc
++
++    def set_mode(self, mode: str, *, wait_for_sd: bool = False) -> None:
++        expected = {"BENCH": 1, "AUTONOMOUS": 2, "SAFE": 3}[mode]
++        requested = time.monotonic()
++        with self.lock:
++            if (mode == "BENCH" and not wait_for_sd and self.obc_heartbeat.get("mode") == expected
++                    and requested - self.obc_heartbeat_at < 2):
++                return
++        try:
++            self._send("set_mode", mode=mode)
++            if not wait_for_sd:
++                return
++        except CommandRejected:
++            raise
++        except RuntimeError as exc:
++            reply_error = str(exc)
++        else:
++            reply_error = "karta SD nie zgłosiła gotowości"
++        # Leaving SAFE mounts SD before the OBC resumes telemetry. A gateway
++        # timeout alone cannot tell whether the command was executed.
++        deadline = requested + (65 if mode == "BENCH" else 15)
++        while not self.stop_event.is_set() and time.monotonic() < deadline:
++            with self.lock:
++                if (self.obc_heartbeat_at >= requested and self.obc_heartbeat.get("mode") == expected
++                        and (not wait_for_sd or int(self.obc_heartbeat.get("flags", 0)) & 1)):
++                    return
++            self.stop_event.wait(.2)
++        raise RuntimeError(f"Nie potwierdzono trybu {mode}: {reply_error}")
++
++    def _wait(self, seconds: float, stage: str | None = None) -> None:
++        if stage:
++            with self.lock: self.stage = stage
++        end = time.monotonic() + seconds
++        while not self.stop_event.wait(min(.25, max(0.0, end-time.monotonic()))):
++            if time.monotonic() >= end:
++                break
++
++    def _segment(self, name: str, seconds: float) -> None:
++        with self.lock:
++            self.stage = name; start = self.energy_j; self._event("segment_start", name)
++        self._wait(seconds)
++        with self.lock:
++            energy = self.energy_j - start
++            self.operation_rows.append({"trial": self.trial, "operation": name,
++                                        "duration_s": seconds, "energy_J": energy,
++                                        "energy_mWh": energy/3.6})
++            self._event("segment_end", name)
++
++    def start(self, scenario: str, link_mode: str, *, continue_on_error: bool = False) -> dict[str, Any]:
++        if scenario not in SCENARIOS or scenario == "T07.8":
++            raise ValueError("Wybierz scenariusz pomiarowy T07.1–T07.7")
++        with self.lock:
++            if self.active:
++                raise ValueError("Badanie T07 jest już aktywne")
++            if link_mode != "serial":
++                raise ValueError("T07 wymaga rzeczywistego portu USB; tryb demo jest zabroniony")
++            if self.ina_info.get("state") != "ready" and self.ina_info.get("present") is not True:
++                raise ValueError(self.ina_unavailable_reason())
++            if time.monotonic() - self.ina_seen_at > 5.0:
++                raise ValueError("Status INA226 jest nieaktualny; odczekaj na handshake bramki")
++            stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
++            base = self.results_root / SCENARIO_DIRS[scenario]
++            base.mkdir(parents=True, exist_ok=True)
++            self.run_dir = base / f"run_{stamp}_{uuid.uuid4().hex[:6]}"
++            self.run_dir.mkdir(parents=True, exist_ok=False)
++            self.active, self.scenario, self.status = True, scenario, "uruchomiono"
++            self.continue_on_error = continue_on_error
++            self.error = None; self.progress = 0.0; self.trial_summaries = []
++            self.events.clear(); self.responses.clear()
++            self.stop_event.clear()
++            self.worker = threading.Thread(target=self._run, name=f"{scenario}-runner", daemon=True)
++            self.worker.start()
++            return {"ok": True, "scenario": scenario, "run_dir": str(self.run_dir)}
++
++    def stop(self) -> None:
++        self.stop_event.set()
++        with self.lock:
++            self.status = "zatrzymywanie"
++
++    def _run(self) -> None:
++        try:
++            scenario = self.scenario or ""
++            repeats = int(SCENARIOS[scenario].get("repeats", 3))
++            for trial in range(1, repeats+1):
++                if self.stop_event.is_set(): break
++                self._open_trial(trial)
++                try:
++                    self._run_trial(scenario)
++                    if self.stop_event.is_set():
++                        self._finish_trial("interrupted")
++                        break
++                    if not self.samples or not self.covered_s:
++                        raise RuntimeError("Brak pomiaru INA226 w próbie")
++                except Exception as exc:
++                    with self.lock:
++                        self.error = str(exc)
++                        self._event("scenario_error", self.error)
++                    self._finish_trial("interrupted" if self.stop_event.is_set() else "failed", self.error)
++                    if not self.continue_on_error:
++                        break
++                else:
++                    self._finish_trial()
++                with self.lock: self.progress = trial/repeats
++            if scenario in {"T07.2", "T07.3"} and not self.stop_event.is_set():
++                try:
++                    self._profile(0)
++                except Exception as exc:
++                    self.error = str(exc)
++            with self.lock:
++                if self.run_dir:
++                    self._write_dict_csv(self.run_dir / "T07_run_summary.csv", self.trial_summaries)
++                self.status = ("przerwano" if self.stop_event.is_set() else
++                               "błąd" if self.error else "zakończono")
++        except Exception as exc:
++            with self.lock:
++                self.error = str(exc); self.status = "błąd"; self._event("scenario_error", str(exc))
++        finally:
++            with self.lock:
++                self._close_files(); self.active = False; self.stage = "idle"
++
++    def _run_trial(self, scenario: str) -> None:
++        if scenario == "T07.1":
++            self._send("set_obc_power", 0); self._segment("obc_off", 5)
++            self.obc_initialized.clear()
++            with self.lock:
++                self.stage = "boot"; start = self.energy_j; started = time.monotonic(); self._event("obc_power_on")
++            self._send("set_obc_power", 1)
++            end = time.monotonic()+60
++            while not self.stop_event.is_set() and time.monotonic()<end:
++                if self.obc_initialized.wait(.25): break
++            if not self.obc_initialized.is_set(): raise RuntimeError("Brak heartbeat kończącego inicjalizację OBC w 60 s")
++            self._wait(5, "boot_post_init")
++            with self.lock:
++                energy=self.energy_j-start
++                self.operation_rows.append({"trial":self.trial,"operation":"boot_until_initialized",
++                                            "duration_s":time.monotonic()-started,"energy_J":energy,
++                                            "energy_mWh":energy/3.6})
++        elif scenario == "T07.2":
++            self._profile(1); self._segment("whole_board_minimum", 60)
++        elif scenario == "T07.3":
++            self._profile(1); self._segment("baseline_reference", 20)
++            for operation, name in OP_NAMES.items():
++                if operation == 0 or self.stop_event.is_set(): continue
++                with self.lock:
++                    self.stage = name; start = self.energy_j; started = time.monotonic()
++                self._run_operation(operation)
++                with self.lock:
++                    energy = self.energy_j-start
++                    self.operation_rows.append({"trial": self.trial, "operation": name,
++                                                "duration_s": time.monotonic()-started,
++                                                "energy_J": energy, "energy_mWh": energy/3.6})
++                self._wait(5, "recovery")
++        elif scenario == "T07.4":
++            self._profile(0); self._send("arm_camera", 0)
++            self.set_mode("BENCH"); self._segment("bench_telemetry", 60)
++        elif scenario == "T07.5":
++            self._profile(0); self.set_mode("SAFE")
++            self._segment("safe", 60)
++            with self.lock:
++                self.stage = "restore_bench"
++            self.set_mode("BENCH", wait_for_sd=True)
++        elif scenario == "T07.6":
++            self._profile(0); self.set_mode("BENCH")
++            self._send("arm_camera", 1)
++            try:
++                self._measure_imaging()
++            finally:
++                self.command_sender("arm_camera", 0, None)
++        elif scenario == "T07.7":
++            self._profile(0); self._send("arm_camera", 1)
++            try:
++                self.set_mode("AUTONOMOUS")
++                self._segment("five_orbits_autonomous", 5*90)
++            finally:
++                self.command_sender("arm_camera", 0, None)
++                if not self.stop_event.is_set():
++                    with self.lock:
++                        self.stage = "restore_bench"
++                    self.set_mode("BENCH")
++            expected = set(range(1, SCENARIOS[scenario]["orbits"] + 1))
++            if not self.stop_event.is_set() and (missing := expected - self.orbit_start_energy.keys()):
++                raise RuntimeError(f"Brak telemetrii orbit AUTONOMOUS: {sorted(missing)}")
++
++    def _measure_imaging(self) -> None:
++        with self.lock:
++            self.camera_result = None
++            self.saved_photo_id = None
++            self.host_photos.clear()
++            self.stage = "imaging"
++            self._event("imaging_command")
++        # A lost command reply does not justify taking a second picture.
++        try:
++            self._send("take_photo")
++        except CommandRejected:
++            raise
++        except RuntimeError as exc:
++            with self.lock:
++                self._event("imaging_command_reply", str(exc))
++        capture_deadline = time.monotonic() + 120
++        transfer_deadline = None
++        while not self.stop_event.is_set():
++            with self.lock:
++                if self.camera_result and self.camera_result.get("result"):
++                    raise RuntimeError(f"Błąd kamery: {self.camera_result.get('reason')}")
++                if self.saved_photo_id and transfer_deadline is None:
++                    transfer_deadline = time.monotonic() + 240
++                    self.stage = "can_photo_transfer"
++                if self.saved_photo_id in self.host_photos:
++                    return
++            if time.monotonic() >= (transfer_deadline or capture_deadline):
++                raise RuntimeError("Brak pełnego JPEG z bieżącej próby")
++            self.stop_event.wait(.2)
++
++    def compare(self) -> Path:
++        rows: list[dict[str, Any]] = []
++        for key, dirname in SCENARIO_DIRS.items():
++            if key == "T07.8": continue
++            for path in sorted((self.results_root/dirname).glob("run_*/trial_*/T07_summary.json")):
++                try:
++                    row = json.loads(path.read_text(encoding="utf-8"))
++                    if self.valid_trial(row):
++                        row["source"] = str(path)
++                        rows.append(row)
++                except (OSError, ValueError, json.JSONDecodeError): pass
++        if not rows:
++            raise ValueError("Brak rzeczywistych zakończonych prób T07.1–T07.7")
++        out = self.results_root/SCENARIO_DIRS["T07.8"]/f"comparison_{datetime.now():%Y%m%d_%H%M%S}"
++        out.mkdir(parents=True, exist_ok=False)
++        self._write_dict_csv(out/"T07_comparison_trials.csv", rows)
++        grouped: list[dict[str, Any]] = []
++        for scenario in sorted({str(r.get("scenario")) for r in rows}):
++            subset = [r for r in rows if r.get("scenario") == scenario]
++            grouped.append({"scenario": scenario, "n_trials": len(subset),
++                            "mean_current_mA": statistics.fmean(float(r["current_mean_mA"]) for r in subset),
++                            "mean_power_mW": statistics.fmean(float(r["power_mean_mW"]) for r in subset),
++                            "mean_energy_J": statistics.fmean(float(r["energy_J"]) for r in subset)})
++        total = sum(r["mean_energy_J"] for r in grouped)
++        for row in grouped: row["energy_share_pct"] = row["mean_energy_J"]/total*100 if total else 0
++        self._write_dict_csv(out/"T07_comparison_summary.csv", grouped)
++        return out
++
++    @staticmethod
++    def valid_trial(row: dict[str, Any]) -> bool:
++        return (row.get("status") == "ok" and bool(row.get("samples"))
++                and bool(row.get("valid_no_saturation")) and not row.get("read_errors")
++                and not row.get("integration_gaps"))
++
++    def snapshot(self) -> dict[str, Any]:
++        with self.lock:
++            current, power = self.current_stats.result(), self.power_stats.result()
++            return {"active": self.active, "scenario": self.scenario, "trial": self.trial,
++                    "stage": self.stage, "progress": self.progress, "status": self.status,
++                    "error": self.error, "run_dir": str(self.run_dir) if self.run_dir else None,
++                    "ina": {**self.ina_info,
++                            "unavailable_reason": self.ina_unavailable_reason(),
++                            "scan_addresses": [item.get("address_hex") for item in self.i2c_devices],
++                            "register_diagnostics": [dict(item) for item in self.i2c_registers]},
++                    "latest": dict(self.latest),
++                    "history": list(self.history), "events": list(self.events)[-80:],
++                    "stats": {"current_mA": current, "power_mW": power,
++                              "energy_J": self.energy_j, "energy_mWh": self.energy_j/3.6,
++                              "samples": self.samples, "missing_samples": self.missing_samples,
++                              "read_errors": self.read_errors, "saturation_samples": self.saturation_samples,
++                              "math_overflow_samples": self.math_overflow_samples,
++                              "covered_s": self.covered_s},
++                    "scenarios": SCENARIOS}
++
++    def ina_unavailable_reason(self) -> str:
++        if self.ina_info.get("state") == "ready" or self.ina_info.get("present") is True:
++            return "INA226 gotowy"
++        state = str(self.ina_info.get("state", "not_scanned"))
++        reasons = {
++            "not_scanned": "Nie odebrano jeszcze wyniku diagnostyki INA226",
++            "scanning": "Trwa skanowanie magistrali I²C 0x08–0x77",
++            "no_i2c_devices": "Brak odpowiedzi ACK z jakiegokolwiek adresu I²C 0x08–0x77",
++            "id_register_read_failed": "Urządzenie odpowiada na I²C, ale odczyt rejestrów 0xFE/0xFF nie zwrócił 2 bajtów",
++            "no_ina226_signature": "Znaleziono urządzenia I²C, lecz żadne nie ma sygnatury INA226 (0xFE=0x5449, 0xFF=0x226x)",
++            "multiple_ina226": "Znaleziono więcej niż jeden układ z sygnaturą INA226; wybór adresu jest niejednoznaczny",
++            "config_write_failed": "INA226 rozpoznany, ale zapis rejestru konfiguracji 0x00 zakończył się błędem I²C",
++            "calibration_write_failed": "INA226 rozpoznany, ale zapis rejestru kalibracji 0x05 zakończył się błędem I²C",
++            "configuration_readback_failed": "INA226 rozpoznany, ale nie udało się odczytać konfiguracji po zapisie",
++            "configuration_mismatch": "INA226 zwrócił inną konfigurację lub kalibrację niż zapisana",
++        }
++        detail = reasons.get(state, f"INA226 niedostępny: {state}")
++        tx_code = self.ina_info.get("last_tx_code")
++        rx_count = self.ina_info.get("last_rx_count")
++        transfer_states = {"id_register_read_failed", "config_write_failed",
++                           "calibration_write_failed", "configuration_readback_failed"}
++        if state in transfer_states and (tx_code not in (None, 0, "0") or
++                                         rx_count not in (None, 2, "2")):
++            detail += (f" (kod TX={tx_code}, {self.ina_info.get('last_tx_error', 'unknown')}, "
++                       f"odebrane bajty={rx_count}/2)")
++        return detail
+--- /dev/null
++++ b/software/ground-station/test_t07.py
+@@ -0,0 +1,147 @@
++import csv
++import json
++import tempfile
++import unittest
++from pathlib import Path
++
++from t07_power import T07Manager
++from run_t07 import export_suite
++
++
++class T07ManagerTests(unittest.TestCase):
++    def setUp(self):
++        self.tmp = tempfile.TemporaryDirectory()
++        self.root = Path(self.tmp.name)
++        self.manager = T07Manager(self.root)
++        self.manager.ingest({"type": "ina226_info", "state": "ready", "address": 0x40,
++                             "address_hex": "0x40", "sample_hz": 200,
++                             "calibration": 2048, "range_mA": 819.175})
++
++    def tearDown(self):
++        self.manager._close_files()
++        self.tmp.cleanup()
++
++    @staticmethod
++    def sample(seq, *, saturated=False):
++        return {"type": "power_sample", "seq": seq, "esp_us": 1_000_000 + seq * 5_000,
++                "bus_uV": 3_300_000, "shunt_uV": 10_000, "current_uA": 100_000,
++                "current_raw_uA": 100_000, "power_uW": 330_000,
++                "power_reg_uW": 330_000, "offset_uA": 0, "shunt_raw": 4000,
++                "current_raw": 4000, "mask": 0, "math_overflow": False,
++                "saturated": saturated, "missed_deadlines": 0}
++
++    def test_real_samples_statistics_gaps_and_saturation(self):
++        for seq in (0, 1, 3):
++            self.manager.ingest(self.sample(seq, saturated=seq == 3))
++        status = self.manager.snapshot()["stats"]
++        self.assertEqual(status["samples"], 3)
++        self.assertEqual(status["missing_samples"], 1)
++        self.assertEqual(status["saturation_samples"], 1)
++        self.assertAlmostEqual(status["current_mA"]["mean"], 100.0)
++
++    def test_trial_exports_are_created_only_after_real_ingest(self):
++        self.manager.scenario = "T07.4"
++        self.manager.run_dir = self.root / "run"
++        self.manager.run_dir.mkdir()
++        self.manager._open_trial(1)
++        for seq in range(20):
++            self.manager.ingest(self.sample(seq))
++        self.manager._finish_trial()
++        trial = self.manager.run_dir / "trial_01"
++        self.assertEqual(json.loads((trial / "T07_summary.json").read_text())["samples"], 20)
++        for name in ("T07_raw.csv", "T07_events.csv", "T07_current_mA.png",
++                     "T07_current_mA.svg", "T07_power_mW.png", "T07_energy_mWh.svg"):
++            self.assertTrue((trial / name).is_file(), name)
++
++    def test_demo_start_is_rejected(self):
++        with self.assertRaisesRegex(ValueError, "rzeczywistego portu"):
++            self.manager.start("T07.2", "demo")
++
++    def test_imaging_waits_for_matching_saved_jpeg(self):
++        manager = self.manager
++        manager.scenario = "T07.6"
++        manager.run_dir = self.root / "run"
++        manager.run_dir.mkdir()
++        manager._open_trial(1)
++
++        def send(name, value, mode):
++            manager.ingest({"type": "response", "id": "request", "status": "ok"})
++            manager.ingest({"type": "camera_diag", "stage_code": 13, "result": 0, "detail": 446})
++            manager.ingest({"type": "photo_received", "photo_id": 445})
++            manager.ingest({"type": "mission_event", "code": 13, "value": 446})
++            manager.ingest({"type": "photo_received", "photo_id": 446})
++            return "request"
++
++        manager.set_command_sender(send)
++        manager._measure_imaging()
++        self.assertEqual(manager.stage, "can_photo_transfer")
++        self.assertEqual(manager.saved_photo_id, 446)
++        self.assertIn(446, manager.host_photos)
++
++    def test_camera_error_is_a_failed_measurement(self):
++        manager = self.manager
++
++        def send(name, value, mode):
++            manager.ingest({"type": "response", "id": "request", "status": "ok"})
++            manager.ingest({"type": "camera_diag", "stage_code": 13, "result": 1,
++                            "reason": "UART_RX"})
++            return "request"
++
++        manager.set_command_sender(send)
++        with self.assertRaisesRegex(RuntimeError, "UART_RX"):
++            manager._measure_imaging()
++
++    def test_suite_exports_keep_failed_samples_out_of_comparison(self):
++        manager = self.manager
++        manager.scenario = "T07.4"
++        manager.active = True
++        manager.run_dir = self.root / "T07.4_bench" / "run_new"
++        manager.run_dir.mkdir(parents=True)
++        for trial, status in enumerate(("ok", "failed"), start=1):
++            manager._open_trial(trial)
++            for seq in range(3):
++                manager.ingest(self.sample(seq))
++            manager._finish_trial(status)
++        self.assertFalse(export_suite(self.root))
++        with (self.root / "T07_samples.csv").open() as handle:
++            samples = list(csv.DictReader(handle))
++        self.assertEqual([x["trial_status"] for x in samples], ["ok"] * 3 + ["failed"] * 3)
++        with (self.root / "T07_comparison.csv").open() as handle:
++            comparison = {item["scenario"]: item for item in csv.DictReader(handle)}
++        self.assertEqual(comparison["T07.4"]["valid"], "1")
++        self.assertAlmostEqual(float(comparison["T07.4"]["power_mean_mW"]), 330)
++        self.assertTrue((self.root / "T07_mean_power.svg").is_file())
++        manifest = self.root / "T07_suite.json"
++        manifest.write_text(json.dumps({"planned_scenarios": ["T07.4"]}), encoding="utf-8")
++        self.assertFalse(export_suite(self.root))
++        with (self.root / "T07_comparison.csv").open() as handle:
++            self.assertEqual([row["scenario"] for row in csv.DictReader(handle)], ["T07.4"])
++
++    def test_full_scan_diagnostics_are_exposed(self):
++        self.manager.ingest({"type": "i2c_scan_start", "scan_id": 2,
++                             "first_address": 8, "last_address": 119, "i2c_hz": 100000})
++        self.manager.ingest({"type": "i2c_scan_device", "scan_id": 2,
++                             "address": 0x40, "address_hex": "0x40"})
++        self.manager.ingest({"type": "i2c_scan_device", "scan_id": 2,
++                             "address": 0x68, "address_hex": "0x68"})
++        self.manager.ingest({"type": "i2c_register_diag", "scan_id": 2,
++                             "address": 0x40, "address_hex": "0x40",
++                             "register": 0xFE, "register_hex": "0xFE",
++                             "raw_hex": "54 49", "value_be": 0x5449,
++                             "tx_code": 0, "rx_count": 2, "ok": True})
++        self.manager.ingest({"type": "i2c_scan_complete", "scan_id": 2,
++                             "found_count": 2, "ina226_candidates": 1})
++        snapshot = self.manager.snapshot()["ina"]
++        self.assertEqual(snapshot["scan_addresses"], ["0x40", "0x68"])
++        self.assertEqual(snapshot["register_diagnostics"][0]["value_be"], 0x5449)
++        self.assertEqual(snapshot["state"], "scanning")
++
++    def test_specific_unavailable_reason(self):
++        self.manager.ingest({"type": "ina226_info", "state": "no_i2c_devices",
++                             "present": False, "found_devices": 0})
++        with self.assertRaisesRegex(ValueError, "Brak odpowiedzi ACK"):
++            self.manager.start("T07.2", "serial")
++
++
++if __name__ == "__main__":
++    unittest.main()

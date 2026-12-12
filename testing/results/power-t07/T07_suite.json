@@ -1,0 +1,14 @@
+{
+  "status": "complete",
+  "kind": "consolidated",
+  "planned_scenarios": ["T07.1", "T07.2", "T07.3", "T07.4", "T07.5", "T07.6", "T07.7"],
+  "scenarios": {
+    "T07.1": {"source_suite": "T07_20261205_163642_d949cf", "path": "T07.1_boot/run_20261205_163711_0f05d9"},
+    "T07.2": {"source_suite": "T07_20261205_163642_d949cf", "path": "T07.2_baseline/run_20261205_163918_9008b7", "source_note": "Trzy pomiary zaliczone, komunikat o braku potwierdzenia profilu po pomiarach."},
+    "T07.3": {"source_suite": "T07_20261205_173149_ea5dac", "path": "T07.3_subsystems/run_20261205_173218_e443e3"},
+    "T07.4": {"source_suite": "T07_20261205_163642_d949cf", "path": "T07.4_bench/run_20261205_164558_226ee7"},
+    "T07.5": {"source_suite": "T07_20261205_173149_ea5dac", "path": "T07.5_safe/run_20261205_173845_37a9e9"},
+    "T07.6": {"source_suite": "T07_20261205_163642_d949cf", "path": "T07.6_imaging/run_20261205_165315_00d28e"},
+    "T07.7": {"source_suite": "T07_20261205_173149_ea5dac", "path": "T07.7_autonomous/run_20261205_174310_79d39e"}
+  }
+}

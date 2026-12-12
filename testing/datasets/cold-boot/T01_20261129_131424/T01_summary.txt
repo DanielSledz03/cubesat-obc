@@ -1,0 +1,11 @@
+Badanie T01 – zimny start OBC i inicjalizacja urządzeń peryferyjnych
+Rozpoczęcie: 2026-11-29T13:14:24.921+01:00
+Liczba prób: 5/5
+PASS: 5; FAIL: 0; NIEKOMPLETNA: 0
+Wymaganie W01: SPEŁNIONE
+
+Próba 1: PASS; reset=BOR+PIN; heartbeat=3512 ms; gotowość=3515 ms; uwagi=Wszystkie kryteria T01 spełnione
+Próba 2: PASS; reset=BOR+PIN; heartbeat=3539 ms; gotowość=3544 ms; uwagi=Wszystkie kryteria T01 spełnione
+Próba 3: PASS; reset=BOR+PIN; heartbeat=3509 ms; gotowość=3513 ms; uwagi=Wszystkie kryteria T01 spełnione
+Próba 4: PASS; reset=BOR+PIN; heartbeat=3503 ms; gotowość=3506 ms; uwagi=Wszystkie kryteria T01 spełnione
+Próba 5: PASS; reset=BOR+PIN; heartbeat=3509 ms; gotowość=3513 ms; uwagi=Wszystkie kryteria T01 spełnione

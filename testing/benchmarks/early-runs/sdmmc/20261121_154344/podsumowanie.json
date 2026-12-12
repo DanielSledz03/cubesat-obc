@@ -1,0 +1,58 @@
+{
+  "duration_requested_s": 60,
+  "samples": 60,
+  "total_bytes_in_samples": 22623232,
+  "total_MiB_in_samples": 21.575,
+  "final_error_count": 0,
+  "final_verify_error_count": 0,
+  "max_reported_op_ms": 40,
+  "max_heartbeat_age_ms": 529,
+  "phases": {
+    "Zapis sekwencyjny": {
+      "samples": 11,
+      "mean_MiB_s": 0.4444,
+      "max_MiB_s": 0.4703,
+      "mean_ops_s": 115.22,
+      "max_op_latency_ms": 40
+    },
+    "Odczyt i weryfikacja": {
+      "samples": 12,
+      "mean_MiB_s": 0.4623,
+      "max_MiB_s": 0.466,
+      "mean_ops_s": 119,
+      "max_op_latency_ms": 4
+    },
+    "Male pliki": {
+      "samples": 12,
+      "mean_MiB_s": 0.0372,
+      "max_MiB_s": 0.0752,
+      "mean_ops_s": 114.9,
+      "max_op_latency_ms": 38
+    },
+    "Operacje mieszane": {
+      "samples": 12,
+      "mean_MiB_s": 0.4066,
+      "max_MiB_s": 0.4081,
+      "mean_ops_s": 104.5,
+      "max_op_latency_ms": 15
+    },
+    "Weryfikacja koncowa": {
+      "samples": 13,
+      "mean_MiB_s": 0.4643,
+      "max_MiB_s": 0.465,
+      "mean_ops_s": 116.18,
+      "max_op_latency_ms": 11
+    }
+  },
+  "caveats": [
+    "Przepustowosc aplikacyjna FatFs, nie surowa przepustowosc magistrali SDMMC.",
+    "Odczyt obejmuje porownywanie danych w RAM; male pliki obejmuja metadane i otwieranie.",
+    "max_op_ms to maksimum operacji w 1-sekundowym oknie; nie percentyl pojedynczych operacji.",
+    "Wykres nie jest dowodem braku utraty CAN; pokazuje odebrane raporty i wiek HEARTBEAT."
+  ],
+  "run_id": 44576,
+  "started": true,
+  "complete": true,
+  "stop_command_sent": false,
+  "end_reason": "finished"
+}

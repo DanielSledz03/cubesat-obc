@@ -1,0 +1,20 @@
+{
+  "data_start_utc": "2026-11-21T12:21:25.236581+00:00",
+  "data_end_utc": "2026-11-21T12:36:27.238996+00:00",
+  "n_samples": 903,
+  "frames_received": 3556895,
+  "payload_bytes": 28455160,
+  "max_fps": 8495,
+  "sustained_max_mean_fps_excluding_2_transition_samples": 8392.57627118644,
+  "sustained_max_std_fps_excluding_2_transition_samples": 61.42668575406985,
+  "hb_count": 903,
+  "max_hb_gap_ms": 1001,
+  "missing_delta": 0,
+  "bad_delta": 0,
+  "order_delta": 0,
+  "overrun_delta": 0,
+  "rxmiss_delta": 0,
+  "bus_error_delta": 0,
+  "all_phase_match": true,
+  "all_can_running": true
+}

@@ -1,0 +1,12 @@
+pc_timestamp_iso,monotonic_ns,monotonic_ms,stage_number,stage_code,stage_name,event,severity,message,details_json
+2026-11-29T13:55:36.820+01:00,0,0.0,1,REST,Spoczynek,TEST_START,INFO,Rozpoczęto badanie T02,"{""mode"":""BENCH"",""sd_ready"":true,""camera_on"":false,""camera_armed"":false}"
+2026-11-29T13:55:36.820+01:00,0,0.0,1,REST,Spoczynek,STAGE_START,INFO,Rozpoczęto etap 1: Spoczynek,"{""number"":1,""code"":""REST"",""name"":""Spoczynek"",""target_duration_s"":60}"
+2026-11-29T13:56:42.390+01:00,65569901875,65569.901875,1,REST,Spoczynek,STAGE_END,INFO,Zakończono etap 1: Spoczynek,"{""actual_duration_ms"":65569.901875,""target_duration_s"":60}"
+2026-11-29T13:56:42.390+01:00,65569901875,65569.901875,2,ORIENTATION,Zmiana orientacji,STAGE_START,INFO,Rozpoczęto etap 2: Zmiana orientacji,"{""number"":2,""code"":""ORIENTATION"",""name"":""Zmiana orientacji"",""target_duration_s"":60}"
+2026-11-29T13:57:59.632+01:00,142813031875,142813.031875,2,ORIENTATION,Zmiana orientacji,STAGE_END,INFO,Zakończono etap 2: Zmiana orientacji,"{""actual_duration_ms"":77243.13,""target_duration_s"":60}"
+2026-11-29T13:57:59.632+01:00,142813031875,142813.031875,3,TEMPERATURE,Zmiana temperatury,STAGE_START,INFO,Rozpoczęto etap 3: Zmiana temperatury,"{""number"":3,""code"":""TEMPERATURE"",""name"":""Zmiana temperatury"",""target_duration_s"":60}"
+2026-11-29T13:59:05.205+01:00,208386650916,208386.650916,3,TEMPERATURE,Zmiana temperatury,STAGE_END,INFO,Zakończono etap 3: Zmiana temperatury,"{""actual_duration_ms"":65573.619041,""target_duration_s"":60}"
+2026-11-29T13:59:05.205+01:00,208386650916,208386.650916,3,TEMPERATURE,Zmiana temperatury,TEST_END,INFO,Zakończono badanie T02,"{""result"":""COMPLETE""}"
+2026-11-29T14:02:31.346+01:00,414529357000,414529.357,3,TEMPERATURE,Zmiana temperatury,SAFE_COMMAND_SENT,INFO,Wysłano polecenie przejścia do SAFE,"{""id"":""gs-c7353475bb57""}"
+2026-11-29T14:02:31.383+01:00,414565980666,414565.980666,3,TEMPERATURE,Zmiana temperatury,SAFE_COMMAND_RESPONSE,INFO,Odpowiedź OBC na polecenie SAFE,"{""type"":""response"",""id"":""gs-c7353475bb57"",""status"":""ok"",""message"":""ok"",""op"":""set_mode"",""code"":0,""value"":3}"
+2026-11-29T14:02:33.915+01:00,417098531041,417098.531041,3,TEMPERATURE,Zmiana temperatury,MICROSD_SAFE,INFO,OBC potwierdził SAFE i odmontowaną kartę microSD,"{""type"":""obc_status"",""mode"":3,""mode_name"":""SAFE"",""contact"":true,""sd_ready"":false,""eeprom_ready"":true,""camera_state"":0,""imu_state"":1,""battery_sim_mv"":3700}"

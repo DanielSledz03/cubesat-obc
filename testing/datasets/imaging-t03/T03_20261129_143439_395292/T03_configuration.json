@@ -1,0 +1,30 @@
+{
+  "test_id": "T03",
+  "title": "Ręczny cykl obrazowania i współpraca z emulatorami EPS/COMMS",
+  "mode": "BENCH",
+  "required_trials": 5,
+  "components": [
+    "STM32L452RCT6",
+    "ESP32-S3-WROOM-1-N8R8",
+    "ESP32-WROOM-32",
+    "Ground Station WWW"
+  ],
+  "integrity": {
+    "camera_uart": "CRC-32/ISO-HDLC całego JPEG i każdego bloku; brak automatycznej retransmisji UART",
+    "can": "stop-and-wait, ACK każdej ramki, maksymalnie 8 retransmisji po 750 ms",
+    "pc_validation": "ciągła sekwencja, rozmiar oraz znaczniki JPEG SOI/EOI"
+  },
+  "observability": {
+    "eps_confirmation": "stan GPIO sterującego przekaźnikiem; brak fizycznego POWER_GOOD",
+    "uart_crc_value": "wartość CRC nie jest przesyłana do stacji; sukces jest potwierdzany przez PHOTO_SAVED",
+    "microSD_filename": "wyznaczana z ID pliku użytego w PHOTO_META"
+  },
+  "data_policy": {
+    "synthetic_measurements": false,
+    "unobserved_is_unverified": true
+  },
+  "ground_station": {
+    "software": "SilesiaSat1 Ground Station v3 + T03-1.0",
+    "serial_port": "/dev/cu.usbserial-0001"
+  }
+}

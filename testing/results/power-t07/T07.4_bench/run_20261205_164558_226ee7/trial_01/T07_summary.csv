@@ -1,0 +1,2 @@
+scenario,scenario_name,trial,samples,missing_samples,coverage_pct,read_errors,saturation_samples,integration_gaps,math_overflow_samples,measured_duration_s,current_min_mA,current_mean_mA,current_max_mA,current_stddev_mA,power_min_mW,power_mean_mW,power_max_mW,power_stddev_mW,energy_J,energy_mWh,valid_no_saturation,status,error,photos_received
+T07.4,Tryb BENCH,1,7431,0,100.0,0,0,0,0,60.043000000006266,33.175,36.94463396581893,146.325,11.410197030985927,108.648,120.43979693177242,454.887,35.402513104628106,7.259746569035536,2.016596269176538,True,ok,,0

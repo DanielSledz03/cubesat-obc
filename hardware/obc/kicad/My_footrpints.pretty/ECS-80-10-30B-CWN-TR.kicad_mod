@@ -1,0 +1,239 @@
+(footprint "ECS-80-10-30B-CWN-TR"
+	(version 20260206)
+	(generator "pcbnew")
+	(generator_version "10.0")
+	(layer "F.Cu")
+	(descr "SMD2520/4, Crystal, 5.0x3.2mm package, SMD, http://www.icbase.com/File/PDF/HKC/HKC00061008.pdf")
+	(property "Reference" "REF**"
+		(at 0 -2.8 0)
+		(layer "F.SilkS")
+		(uuid "b0a943be-4e21-4396-93c3-ff4c238bbeb1")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Value" "ECS-80-10-30B-CWN-TR"
+		(at 0 2.8 0)
+		(layer "F.Fab")
+		(uuid "6ba1a008-a707-4e20-93f2-c46f4e927a6f")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(property "Datasheet" ""
+		(at 0 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "3c8fca4e-b1c6-45a3-a55f-81d144c3c6cd")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(property "Description" ""
+		(at 0 0 0)
+		(layer "F.Fab")
+		(hide yes)
+		(uuid "e3c490cb-66e2-45d4-8429-dc2d92b1164e")
+		(effects
+			(font
+				(size 1.27 1.27)
+			)
+		)
+	)
+	(property "KiLib_Generator" "crystal_resonator_oscillator"
+		(at 0 0 0)
+		(layer "F.SilkS")
+		(hide yes)
+		(uuid "9a4fe192-b8cf-41c3-a376-ff42b38633d0")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(attr smd)
+	(duplicate_pad_numbers_are_jumpers no)
+	(fp_line
+		(start -2.76 -1.86)
+		(end -2.71 -1.86)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "6f87e17f-89d1-4884-95e2-213923aaa1ba")
+	)
+	(fp_line
+		(start -2.76 1.86)
+		(end -2.76 -1.86)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "390844a0-f60b-4dd6-b518-04075980b456")
+	)
+	(fp_line
+		(start -2.71 1.86)
+		(end -2.76 1.86)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "7bf9ac6e-848e-4557-8433-60b7ae523a6d")
+	)
+	(fp_line
+		(start -2.71 2.21)
+		(end -2.71 1.86)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "b19fff6f-29b9-403e-b565-d5886f097586")
+	)
+	(fp_line
+		(start -0.59 -1.86)
+		(end 0.59 -1.86)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "eee23c2c-88eb-4fd0-874a-97964f8834d5")
+	)
+	(fp_line
+		(start -0.59 1.86)
+		(end -0.59 2.21)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "71df8c44-ef9d-4b13-b340-4f7e8771cd82")
+	)
+	(fp_line
+		(start 0.59 1.86)
+		(end -0.59 1.86)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "cc116d6f-85c4-406a-8174-3685fc870e8d")
+	)
+	(fp_line
+		(start 2.71 -1.86)
+		(end 2.76 -1.86)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "46abb1d2-8246-4a15-8bcd-310086b9fef8")
+	)
+	(fp_line
+		(start 2.76 -1.86)
+		(end 2.76 1.86)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "484dcdca-ba3f-4084-ba32-047724401f7b")
+	)
+	(fp_line
+		(start 2.76 1.86)
+		(end 2.71 1.86)
+		(stroke
+			(width 0.12)
+			(type solid)
+		)
+		(layer "F.SilkS")
+		(uuid "3b342e6f-4d21-41e1-931b-ea074589eb9a")
+	)
+	(fp_rect
+		(start -3 -2.1)
+		(end 3 2.1)
+		(stroke
+			(width 0.05)
+			(type solid)
+		)
+		(fill no)
+		(layer "F.CrtYd")
+		(uuid "93dcd237-ba23-4d84-8f69-ae8eba2e1441")
+	)
+	(fp_poly
+		(pts
+			(xy 2.5 -1.6) (xy 2.5 1.6) (xy -1.7 1.6) (xy -2.5 0.8) (xy -2.5 -1.6)
+		)
+		(stroke
+			(width 0.1)
+			(type solid)
+		)
+		(fill no)
+		(layer "F.Fab")
+		(uuid "94bb56f2-9f23-485e-a2be-7c9e018d65e8")
+	)
+	(fp_text user "${REFERENCE}"
+		(at 0 0 0)
+		(layer "F.Fab")
+		(uuid "533ed3a9-bc46-43a2-b937-0ab403ffa74e")
+		(effects
+			(font
+				(size 1 1)
+				(thickness 0.15)
+			)
+		)
+	)
+	(pad "1" smd roundrect
+		(at -1.85 1.1)
+		(size 1.6 1.25)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(roundrect_rratio 0.192308)
+		(uuid "50f395dd-2aef-4e5d-9573-355d76f0f367")
+	)
+	(pad "2" smd roundrect
+		(at 1.85 1.1)
+		(size 1.6 1.25)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(roundrect_rratio 0.192308)
+		(uuid "5757b432-7075-4c15-bbb4-a3ed4d268907")
+	)
+	(pad "3" smd roundrect
+		(at 1.85 -1.1)
+		(size 1.6 1.25)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(roundrect_rratio 0.192308)
+		(uuid "d725694e-7b5f-4564-a79d-729c8a4f07c5")
+	)
+	(pad "4" smd roundrect
+		(at -1.85 -1.1)
+		(size 1.6 1.25)
+		(layers "F.Cu" "F.Mask" "F.Paste")
+		(roundrect_rratio 0.192308)
+		(uuid "ecbaa880-f95b-4dec-9b3f-6cd50fe40df8")
+	)
+	(embedded_fonts no)
+	(model "${KICAD10_3DMODEL_DIR}/Crystal.3dshapes/Crystal_SMD_5032-4Pin_5.0x3.2mm.step"
+		(offset
+			(xyz 0 0 0)
+		)
+		(scale
+			(xyz 1 1 1)
+		)
+		(rotate
+			(xyz 0 0 0)
+		)
+	)
+)

@@ -1,0 +1,6 @@
+proba,data_czas,rodzaj_resetu,reset_mask,czas_heartbeat_stm_ms,czas_heartbeat_operator_ms,czas_heartbeat_pc,czas_gotowosc_stm_ms,czas_gotowosc_operator_ms,czas_gotowosc_pc,status_can,status_i2c,status_adc,status_imu,status_eeprom,status_microsd,tryb_obc,wynik_diagnostyki,nieoczekiwane_restarty,wynik_proby,uwagi
+1,2026-11-29T12:58:49.278+01:00,BOR+PIN,48,3539,4484,2026-11-29T12:58:53.763+01:00,,,,OK,OK,OK,OK,FAIL,OK,BENCH,OK,0,FAIL,Błąd inicjalizacji: EEPROM; STM32 zgłosił niepełną gotowość
+2,2026-11-29T12:59:21.137+01:00,BOR+PIN,48,3508,4858,2026-11-29T12:59:25.995+01:00,,,,OK,OK,OK,OK,FAIL,OK,BENCH,OK,0,FAIL,Błąd inicjalizacji: EEPROM; STM32 zgłosił niepełną gotowość
+3,2026-11-29T12:59:48.019+01:00,BRAK DANYCH,,,,,,,,BRAK DANYCH,BRAK DANYCH,BRAK DANYCH,BRAK DANYCH,BRAK DANYCH,BRAK DANYCH,BRAK DANYCH,BRAK DANYCH,0,NIEKOMPLETNA,Rozpoczęto kolejną próbę przed zakończeniem poprzedniej
+4,2026-11-29T12:59:50.946+01:00,BOR+PIN,48,3497,1164,2026-11-29T12:59:52.110+01:00,,,,OK,OK,OK,OK,FAIL,OK,BENCH,OK,0,FAIL,Błąd inicjalizacji: EEPROM; STM32 zgłosił niepełną gotowość
+5,2026-11-29T13:00:08.198+01:00,BOR+PIN,48,3498,4510,2026-11-29T13:00:12.708+01:00,,,,OK,OK,OK,OK,FAIL,OK,BENCH,OK,0,FAIL,Błąd inicjalizacji: EEPROM; STM32 zgłosił niepełną gotowość
