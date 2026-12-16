@@ -2,6 +2,10 @@
 
 SilesiaSat-1 OBC is the on-board computer of a 1U CubeSat laboratory demonstrator. The custom four-layer PCB combines an STM32L452RCT6 for mission control and an ESP32-S3 for imaging. It acquires telemetry, stores JPEGs and logs, and transfers data to a local ground station over Classical CAN. The system is a **non-flight laboratory demonstrator**.
 
+<img src="media/photographs/bare-obc-pcb.jpeg" alt="Unpopulated SilesiaSat-1 OBC HW REV 1.0 printed circuit board" width="520">
+
+*Fabricated OBC PCB (HW REV 1.0) before component assembly.*
+
 ![SilesiaSat-1 OBC mounted on its physical laboratory fixture, alongside the breadboard and relay module](media/photographs/test-bench.jpg)
 
 ## System architecture
