@@ -73,3 +73,13 @@ The assembled prototype needed an FPC connector orientation rework. EEPROM write
 The lab campaign used a wired CAN link, bench-supplied power, and a simulated orbital schedule. It does not establish environmental qualification, flight reliability, or operation during all combinations of subsystem load. Follow-on engineering would incorporate the FPC change into the PCB, investigate endurance CAN warnings, and timestamp independent power and bus measurements.
 
 [Change history](CHANGELOG.md) · [Third-party notices](documentation/third-party.md)
+
+## SilesiaSat-1 subsystem repositories
+
+| Subsystem | Scope |
+| --- | --- |
+| [EPS](https://github.com/DanielSledz03/cubesat-eps) | Battery charging and protection, regulation, and switched power distribution |
+| [COMMS](https://github.com/DanielSledz03/cubesat-comms) | STM32-based LoRa communications card with CAN and flash buffering |
+| [Solar PCB](https://github.com/DanielSledz03/cubesat-solar-pcb) | Solar power conversion, sensing and CAN interface |
+
+[Subsystem interfaces and connector differences](documentation/system-interfaces.md)
